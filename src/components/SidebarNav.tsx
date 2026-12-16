@@ -5,6 +5,7 @@ import {
   Building2,
   CalendarCheck,
   CalendarDays,
+  CalendarRange,
   Database,
   Home,
   Moon,
@@ -71,8 +72,14 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
           badge: activeScale.employees.length,
         },
         {
+          id: 'hr',
+          label: 'Feriados, Férias & RH',
+          icon: CalendarRange,
+          badge: activeScale.absences?.length || undefined,
+        },
+        {
           id: 'matrix',
-          label: 'Grade Mensal (30d)',
+          label: 'Grade Mensal',
           icon: CalendarDays,
         },
       ],

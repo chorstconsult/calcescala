@@ -1,12 +1,16 @@
 import type {
+  AbsenceType,
+  ContractType,
   DayKey,
   Employee,
   LegalStageId,
   OperationDay,
   ScaleModelId,
   ScaleRecord,
+  ShiftCell,
   WeekSchedule,
 } from '../types/wfm';
+import { getBrazilianNationalHolidays } from './brazilHolidays';
 
 export interface LegalStageMeta {
   id: LegalStageId;
@@ -243,6 +247,87 @@ export const DEFAULT_OPERATION: OperationDay[] = [
   { day: 'sun', active: true, open: '09:00', close: '16:00', minStaff: 1 },
 ];
 
+export const CONTRACT_TYPE_META: Record<
+  ContractType,
+  {
+    id: ContractType;
+    label: string;
+    shortLabel: string;
+    maxDailyMins: number;
+    maxWeeklyMins: number;
+    allowNightShift: boolean;
+    allowOvertime: boolean;
+    chargesPercentHint: number;
+  }
+> = {
+  clt: {
+    id: 'clt',
+    label: 'CLT Padrão (Integral)',
+    shortLabel: 'CLT',
+    maxDailyMins: 600,
+    maxWeeklyMins: 2640,
+    allowNightShift: true,
+    allowOvertime: true,
+    chargesPercentHint: 68,
+  },
+  intern: {
+    id: 'intern',
+    label: 'Estagiário (Lei 11.788 · Máx. 6h/dia e 30h/sem)',
+    shortLabel: 'Estágio',
+    maxDailyMins: 360,
+    maxWeeklyMins: 1800,
+    allowNightShift: false,
+    allowOvertime: false,
+    chargesPercentHint: 12,
+  },
+  apprentice: {
+    id: 'apprentice',
+    label: 'Jovem Aprendiz (Art. 429 CLT · Máx. 6h/dia, s/ HE ou noturno)',
+    shortLabel: 'Aprendiz',
+    maxDailyMins: 360,
+    maxWeeklyMins: 1800,
+    allowNightShift: false,
+    allowOvertime: false,
+    chargesPercentHint: 28,
+  },
+  part_time: {
+    id: 'part_time',
+    label: 'Tempo Parcial (Art. 58-A CLT · Até 30h/sem ou 26h+6h HE)',
+    shortLabel: 'Parcial',
+    maxDailyMins: 480,
+    maxWeeklyMins: 1800,
+    allowNightShift: true,
+    allowOvertime: true,
+    chargesPercentHint: 68,
+  },
+};
+
+export const ABSENCE_TYPE_META: Record<
+  AbsenceType,
+  { id: AbsenceType; label: string; shortLabel: string }
+> = {
+  vacation: {
+    id: 'vacation',
+    label: 'Férias Programadas',
+    shortLabel: 'FÉRIAS',
+  },
+  medical: {
+    id: 'medical',
+    label: 'Atestado Médico / Afastamento',
+    shortLabel: 'ATESTADO',
+  },
+  bank_hours: {
+    id: 'bank_hours',
+    label: 'Folga Banco de Horas',
+    shortLabel: 'BANCO H.',
+  },
+  license: {
+    id: 'license',
+    label: 'Licença Remunerada / Outra',
+    shortLabel: 'LICENÇA',
+  },
+};
+
 export function createEmptyWeek(): WeekSchedule {
   return {
     mon: { working: false, start: '08:00', end: '17:24' },
@@ -255,11 +340,9 @@ export function createEmptyWeek(): WeekSchedule {
   };
 }
 
-export function createEmptyMonthExtraDays(): [
-  { working: boolean; start: string; end: string },
-  { working: boolean; start: string; end: string },
-] {
+export function createEmptyMonthExtraDays(): [ShiftCell, ShiftCell, ShiftCell] {
   return [
+    { working: false, start: '08:00', end: '17:24' },
     { working: false, start: '08:00', end: '17:24' },
     { working: false, start: '08:00', end: '17:24' },
   ];
@@ -276,6 +359,10 @@ export function createEmployeeObject(
     role,
     salary,
     art386: false,
+    employeeCode: `MAT-${String(index + 1).padStart(3, '0')}`,
+    contractType: 'clt',
+    preferredRestDay: 'none',
+    restrictNightShift: false,
     weeks: [
       createEmptyWeek(),
       createEmptyWeek(),
@@ -344,6 +431,8 @@ export function getPresetOperation(
 
 export function createDefaultScaleRecord(overrides?: Partial<ScaleRecord>): ScaleRecord {
   const now = new Date().toISOString();
+  const calYear = overrides?.calendarYear ?? 2026;
+  const calMonth = overrides?.calendarMonth ?? 12;
   const baseSalary = overrides?.defaultSalary ?? 2200;
   const count = overrides?.employees?.length ?? 4;
   const employees =
@@ -355,6 +444,7 @@ export function createDefaultScaleRecord(overrides?: Partial<ScaleRecord>): Scal
   return {
     id: overrides?.id ?? `scale_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
     companyName: overrides?.companyName ?? 'Empresa Matriz',
+    companyCnpj: overrides?.companyCnpj,
     scaleName: overrides?.scaleName ?? 'Escala Principal 5x2',
     scaleUnit: overrides?.scaleUnit ?? 'Unidade / Loja Matriz',
     scaleNotes: overrides?.scaleNotes ?? '',
@@ -369,6 +459,18 @@ export function createDefaultScaleRecord(overrides?: Partial<ScaleRecord>): Scal
     breakMinutes: overrides?.breakMinutes ?? 'auto',
     defaultSalary: baseSalary,
     chargesPercent: overrides?.chargesPercent ?? 68,
+    calendarYear: calYear,
+    calendarMonth: calMonth,
+    holidays: overrides?.holidays ?? getBrazilianNationalHolidays(calYear),
+    absences: overrides?.absences ?? [],
+    roleRequirements: overrides?.roleRequirements ?? [],
+    benefits: overrides?.benefits ?? {
+      vtDaily: 11,
+      vrDaily: 32,
+      baselineModel: '6x1',
+      includeDsrReflex: true,
+    },
+    shiftSwaps: overrides?.shiftSwaps ?? [],
     operation: overrides?.operation
       ? overrides.operation.map((o) => ({ ...o }))
       : DEFAULT_OPERATION.map((o) => ({ ...o })),

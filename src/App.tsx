@@ -8,23 +8,27 @@ import { DatabaseManagerView } from './components/DatabaseManagerView';
 import { DocumentationView } from './components/DocumentationView';
 import { GeneratedScalesView } from './components/GeneratedScalesView';
 import { HomeView } from './components/HomeView';
+import { HrManagementView } from './components/HrManagementView';
 import { KpiAndDiagnostics } from './components/KpiAndDiagnostics';
 import { LegalBanner } from './components/LegalBanner';
 import {
   DeleteScaleModal,
   EditScaleModal,
   NewScaleModal,
+  RegisterCompanyModal,
 } from './components/ScaleModals';
 import { ScheduleMatrix } from './components/ScheduleMatrix';
 import { SidebarNav } from './components/SidebarNav';
 import { TeamRosterView } from './components/TeamRosterView';
 import { WorkspaceToolbar } from './components/WorkspaceToolbar';
+import { getBrazilianNationalHolidays } from './constants/brazilHolidays';
 import {
   DAYS,
   LEGAL_STAGES,
   SCALE_MODELS,
   createDefaultScaleRecord,
   createEmployeeObject,
+  createEmptyMonthExtraDays,
   createEmptyWeek,
   getPresetOperation,
 } from './constants/wfmRules';
@@ -32,18 +36,25 @@ import { type DatabaseBackupPayload, wfmDb } from './db/wfmDatabase';
 import type {
   ActivityType,
   AuditSnapshot,
+  BenefitsConfig,
+  ContractType,
   DayKey,
   Employee,
+  EmployeeAbsence,
   GeneratedScaleEntry,
+  HolidayItem,
   LegalStageId,
   OperationDay,
   OperationPresetId,
+  RoleRequirement,
   ScaleModelId,
   ScaleRecord,
   ShiftBatchGroup,
+  ShiftCell,
   WorkspaceTab,
 } from './types/wfm';
 import {
+  applyShiftSwap,
   balanceSundaysForScale,
   buildAuditReportText,
   buildCsvExport,
@@ -54,7 +65,10 @@ import {
   minutesToTime,
   timeToMinutes,
 } from './utils/wfmEngine';
-import { exportScaleToPdf } from './utils/pdfExporter';
+import {
+  exportIndividualEmployeePdf,
+  exportScaleToPdf,
+} from './utils/pdfExporter';
 
 interface ToastState {
   message: string;
@@ -73,6 +87,8 @@ export default function App() {
   const [isIndexedDbActive, setIsIndexedDbActive] = useState(true);
 
   const [newModalOpen, setNewModalOpen] = useState(false);
+  const [registerCompanyModalOpen, setRegisterCompanyModalOpen] =
+    useState(false);
   const [newScaleCompany, setNewScaleCompany] = useState<string>('');
   const [editModalOpen, setEditModalOpen] = useState(false);
   const [batchModalOpen, setBatchModalOpen] = useState(false);
@@ -271,6 +287,16 @@ export default function App() {
     [activeScale, handleSwitchScale]
   );
 
+  const handleOpenTeamForScale = useCallback(
+    async (scaleId: string) => {
+      if (!activeScale || scaleId !== activeScale.id) {
+        await handleSwitchScale(scaleId);
+      }
+      setActiveTab('team');
+    },
+    [activeScale, handleSwitchScale]
+  );
+
   const handleGenerateForScale = useCallback(
     async (scaleId: string) => {
       const target =
@@ -456,6 +482,10 @@ export default function App() {
       end: string;
       count: number;
       art386: boolean;
+      employeeCode?: string;
+      contractType?: ContractType;
+      preferredRestDay?: DayKey | 'none';
+      restrictNightShift?: boolean;
     }) => {
       const qty = Math.max(1, Math.min(100, params.count || 1));
       updateActiveScale((prev) => {
@@ -466,6 +496,11 @@ export default function App() {
               ? params.name
               : `${params.name} ${i + 1}`
             : `Colaborador ${startNumber + i + 1}`;
+          const code = params.employeeCode
+            ? qty === 1
+              ? params.employeeCode
+              : `${params.employeeCode}-${i + 1}`
+            : `MAT-${String(startNumber + i + 1).padStart(3, '0')}`;
           return {
             id: `emp_${Date.now()}_${startNumber + i}_${Math.random()
               .toString(36)
@@ -474,6 +509,10 @@ export default function App() {
             role: params.role || 'Operacional',
             salary: Math.max(0, Number(params.salary) || prev.defaultSalary),
             art386: params.art386,
+            employeeCode: code,
+            contractType: params.contractType || 'clt',
+            preferredRestDay: params.preferredRestDay || 'none',
+            restrictNightShift: Boolean(params.restrictNightShift),
             shiftMode: 'fixed',
             shiftStart: params.start,
             shiftEnd: params.end,
@@ -484,6 +523,7 @@ export default function App() {
               createEmptyWeek(),
               createEmptyWeek(),
             ],
+            monthExtraDays: createEmptyMonthExtraDays(),
           };
         });
         const nextScale: ScaleRecord = {
@@ -664,7 +704,15 @@ export default function App() {
   const handleUpdateEmployeeField = useCallback(
     (
       empIdx: number,
-      field: 'name' | 'role' | 'salary' | 'art386',
+      field:
+        | 'name'
+        | 'role'
+        | 'salary'
+        | 'art386'
+        | 'employeeCode'
+        | 'contractType'
+        | 'preferredRestDay'
+        | 'restrictNightShift',
       value: string | number | boolean
     ) => {
       updateActiveScale((prev) => ({
@@ -762,10 +810,12 @@ export default function App() {
   );
 
   const handleToggleExtraDay = useCallback(
-    (empIdx: number, extraIdx: 0 | 1) => {
+    (empIdx: number, extraIdx: 0 | 1 | 2) => {
       updateActiveScale((prev) => {
         const stage = LEGAL_STAGES[prev.legalStage];
-        const openM = timeToMinutes(prev.operation[extraIdx]?.open || '08:00');
+        const openM = timeToMinutes(
+          prev.operation[extraIdx % 7]?.open || '08:00'
+        );
         const workMins = stage.dailyLimitMinutes;
         const effectiveBreak = getConfiguredBreakMinutes(
           prev.breakMinutes,
@@ -786,15 +836,12 @@ export default function App() {
                 ? emp.shiftEnd
                 : minutesToTime(openM + workMins + effectiveBreak);
 
-            const baseExtra: [
-              { working: boolean; start: string; end: string },
-              { working: boolean; start: string; end: string },
-            ] = emp.monthExtraDays
-              ? [{ ...emp.monthExtraDays[0] }, { ...emp.monthExtraDays[1] }]
-              : [
-                  { working: idx % 2 === 0, start: defaultStart, end: defaultEnd },
-                  { working: idx % 2 !== 0, start: defaultStart, end: defaultEnd },
-                ];
+            const prevExtra = emp.monthExtraDays ?? createEmptyMonthExtraDays();
+            const baseExtra: [ShiftCell, ShiftCell, ShiftCell] = [
+              { ...(prevExtra[0] ?? { working: false, start: defaultStart, end: defaultEnd }) },
+              { ...(prevExtra[1] ?? { working: false, start: defaultStart, end: defaultEnd }) },
+              { ...(prevExtra[2] ?? { working: false, start: defaultStart, end: defaultEnd }) },
+            ];
 
             const curr = baseExtra[extraIdx];
             baseExtra[extraIdx] = curr.working
@@ -812,7 +859,7 @@ export default function App() {
   const handleUpdateExtraShiftTime = useCallback(
     (
       empIdx: number,
-      extraIdx: 0 | 1,
+      extraIdx: 0 | 1 | 2,
       field: 'start' | 'end',
       val: string
     ) => {
@@ -820,23 +867,14 @@ export default function App() {
         ...prev,
         employees: prev.employees.map((emp, idx) => {
           if (idx !== empIdx) return emp;
-          const baseExtra: [
-            { working: boolean; start: string; end: string },
-            { working: boolean; start: string; end: string },
-          ] = emp.monthExtraDays
-            ? [{ ...emp.monthExtraDays[0] }, { ...emp.monthExtraDays[1] }]
-            : [
-                {
-                  working: idx % 2 === 0,
-                  start: emp.shiftStart || '08:00',
-                  end: emp.shiftEnd || '17:24',
-                },
-                {
-                  working: idx % 2 !== 0,
-                  start: emp.shiftStart || '08:00',
-                  end: emp.shiftEnd || '17:24',
-                },
-              ];
+          const prevExtra = emp.monthExtraDays ?? createEmptyMonthExtraDays();
+          const defS = emp.shiftStart || '08:00';
+          const defE = emp.shiftEnd || '17:24';
+          const baseExtra: [ShiftCell, ShiftCell, ShiftCell] = [
+            { ...(prevExtra[0] ?? { working: false, start: defS, end: defE }) },
+            { ...(prevExtra[1] ?? { working: false, start: defS, end: defE }) },
+            { ...(prevExtra[2] ?? { working: false, start: defS, end: defE }) },
+          ];
           baseExtra[extraIdx] = {
             ...baseExtra[extraIdx],
             [field]: val,
@@ -844,6 +882,154 @@ export default function App() {
           return { ...emp, monthExtraDays: baseExtra };
         }),
       }));
+    },
+    [updateActiveScale]
+  );
+
+  const handleChangeCalendarPeriod = useCallback(
+    (year: number, month: number) => {
+      updateActiveScale((prev) => {
+        const yearChanged = (prev.calendarYear ?? 2026) !== year;
+        const nextHolidays =
+          yearChanged || !prev.holidays?.length
+            ? getBrazilianNationalHolidays(year)
+            : prev.holidays;
+        const nextScale: ScaleRecord = {
+          ...prev,
+          calendarYear: year,
+          calendarMonth: month,
+          holidays: nextHolidays,
+        };
+        return {
+          ...nextScale,
+          employees: generateFullCycleEmployees(nextScale),
+        };
+      });
+      showToast('Competência do calendário atualizada!', 'success');
+    },
+    [updateActiveScale, showToast]
+  );
+
+  const handleResetNationalHolidays = useCallback(
+    (year: number) => {
+      updateActiveScale((prev) => ({
+        ...prev,
+        holidays: getBrazilianNationalHolidays(year),
+      }));
+      showToast(`Feriados nacionais de ${year} carregados!`, 'success');
+    },
+    [updateActiveScale, showToast]
+  );
+
+  const handleAddHoliday = useCallback(
+    (holiday: HolidayItem) => {
+      updateActiveScale((prev) => ({
+        ...prev,
+        holidays: [...(prev.holidays ?? []), holiday].sort((a, b) =>
+          a.date.localeCompare(b.date)
+        ),
+      }));
+      showToast(`Feriado "${holiday.name}" adicionado!`, 'success');
+    },
+    [updateActiveScale, showToast]
+  );
+
+  const handleToggleHolidayComp = useCallback(
+    (holidayId: string) => {
+      updateActiveScale((prev) => ({
+        ...prev,
+        holidays: (prev.holidays ?? []).map((h) =>
+          h.id === holidayId
+            ? {
+                ...h,
+                compensation:
+                  h.compensation === 'pay_100' ? 'comp_off' : 'pay_100',
+              }
+            : h
+        ),
+      }));
+    },
+    [updateActiveScale]
+  );
+
+  const handleDeleteHoliday = useCallback(
+    (holidayId: string) => {
+      updateActiveScale((prev) => ({
+        ...prev,
+        holidays: (prev.holidays ?? []).filter((h) => h.id !== holidayId),
+      }));
+    },
+    [updateActiveScale]
+  );
+
+  const handleAddAbsence = useCallback(
+    (absence: EmployeeAbsence) => {
+      updateActiveScale((prev) => ({
+        ...prev,
+        absences: [...(prev.absences ?? []), absence],
+      }));
+      showToast('Férias / Ausência lançada na escala!', 'success');
+    },
+    [updateActiveScale, showToast]
+  );
+
+  const handleDeleteAbsence = useCallback(
+    (absenceId: string) => {
+      updateActiveScale((prev) => ({
+        ...prev,
+        absences: (prev.absences ?? []).filter((a) => a.id !== absenceId),
+      }));
+    },
+    [updateActiveScale]
+  );
+
+  const handleAddRoleRequirement = useCallback(
+    (req: RoleRequirement) => {
+      updateActiveScale((prev) => ({
+        ...prev,
+        roleRequirements: [
+          ...(prev.roleRequirements ?? []).filter(
+            (r) => r.role.toLowerCase() !== req.role.toLowerCase()
+          ),
+          req,
+        ],
+      }));
+      showToast(`Mínimo para cargo "${req.role}" definido!`, 'success');
+    },
+    [updateActiveScale, showToast]
+  );
+
+  const handleDeleteRoleRequirement = useCallback(
+    (reqId: string) => {
+      updateActiveScale((prev) => ({
+        ...prev,
+        roleRequirements: (prev.roleRequirements ?? []).filter(
+          (r) => r.id !== reqId
+        ),
+      }));
+    },
+    [updateActiveScale]
+  );
+
+  const handleExecuteShiftSwap = useCallback(
+    (
+      fromEmpIdx: number,
+      toEmpIdx: number,
+      weekIdx: number,
+      dayKey: DayKey,
+      reason: string
+    ) => {
+      updateActiveScale((prev) =>
+        applyShiftSwap(prev, fromEmpIdx, toEmpIdx, weekIdx, dayKey, reason)
+      );
+      showToast('Troca de turno registrada e validada pela CLT!', 'success');
+    },
+    [updateActiveScale, showToast]
+  );
+
+  const handleUpdateBenefits = useCallback(
+    (benefits: BenefitsConfig) => {
+      updateActiveScale((prev) => ({ ...prev, benefits }));
     },
     [updateActiveScale]
   );
@@ -944,6 +1130,63 @@ export default function App() {
       setHasUnsavedChanges(false);
       setEditModalOpen(false);
       showToast(`Escala "${saved.scaleName}" atualizada!`, 'success');
+    },
+    [activeScale, showToast]
+  );
+
+  const handleRegisterCompany = useCallback(
+    async (params: {
+      companyName: string;
+      companyCnpj: string;
+      unit: string;
+      scaleName: string;
+      scaleModel: ScaleModelId;
+      activityType: 'commerce' | 'general';
+      defaultSalary: number;
+      goToEmployees: boolean;
+    }) => {
+      if (!activeScale) return;
+      const op =
+        params.scaleModel === '12x36' ||
+        params.scaleModel === '18x36' ||
+        params.scaleModel === '24x48'
+          ? getPresetOperation('regime_24x7')
+          : params.activityType === 'commerce'
+            ? getPresetOperation('mon_sun')
+            : getPresetOperation('regime_8x5');
+
+      const created = createDefaultScaleRecord({
+        companyName: params.companyName,
+        companyCnpj: params.companyCnpj,
+        scaleName: params.scaleName,
+        scaleUnit: params.unit,
+        scaleModel: params.scaleModel,
+        legalStage: activeScale.legalStage,
+        activityType: params.activityType,
+        defaultSalary: params.defaultSalary,
+        chargesPercent: activeScale.chargesPercent,
+        darkMode: activeScale.darkMode,
+        operation: op,
+        employees: [],
+      });
+
+      const saved = await wfmDb.saveScale(created);
+      await wfmDb.setActiveScaleId(saved.id);
+      const updatedList = await wfmDb.listScales();
+      setScales(updatedList);
+      setActiveScale(saved);
+      setHasUnsavedChanges(false);
+      setRegisterCompanyModalOpen(false);
+      if (params.goToEmployees) {
+        setActiveTab('team');
+        showToast(
+          `Empresa "${saved.companyName}" cadastrada! Agora adicione os funcionários.`,
+          'success'
+        );
+      } else {
+        setActiveTab('overview');
+        showToast(`Empresa "${saved.companyName}" cadastrada!`, 'success');
+      }
     },
     [activeScale, showToast]
   );
@@ -1181,6 +1424,19 @@ export default function App() {
     handleExportPdfForScale(activeScale);
   }, [activeScale, handleExportPdfForScale]);
 
+  const handleExportIndividualPdf = useCallback(
+    (empIdx: number) => {
+      if (!activeScale) return;
+      try {
+        const fileName = exportIndividualEmployeePdf(activeScale, empIdx);
+        showToast(`PDF individual assinável "${fileName}" gerado!`, 'success');
+      } catch {
+        showToast('Não foi possível gerar o PDF individual.', 'error');
+      }
+    },
+    [activeScale, showToast]
+  );
+
   const handleCopyReport = useCallback(async () => {
     if (!activeScale || !calc) return;
     const text = buildAuditReportText(activeScale, calc);
@@ -1309,6 +1565,7 @@ export default function App() {
             generatedCount={generatedScales.length}
             recentGenerated={generatedScales}
             onNavigate={setActiveTab}
+            onOpenRegisterCompany={() => setRegisterCompanyModalOpen(true)}
             onOpenNewScale={() => {
               setNewScaleCompany(
                 activeScale.companyName || activeScale.scaleUnit || 'Empresa Matriz'
@@ -1324,6 +1581,7 @@ export default function App() {
             scales={scales}
             activeScale={activeScale}
             onSelectScale={handleSwitchScale}
+            onOpenTeamForScale={handleOpenTeamForScale}
             onOpenMatrixForScale={handleOpenMatrixForScale}
             onGenerateForScale={handleGenerateForScale}
             onExportPdfForScale={(sc) => handleExportPdfForScale(sc)}
@@ -1331,6 +1589,7 @@ export default function App() {
               setNewScaleCompany(companyName);
               setNewModalOpen(true);
             }}
+            onOpenRegisterCompany={() => setRegisterCompanyModalOpen(true)}
           >
             <LegalBanner
               scaleModel={activeScale.scaleModel}
@@ -1373,6 +1632,7 @@ export default function App() {
                   false
                 )
               }
+              onUpdateBenefits={handleUpdateBenefits}
             />
 
             <ScheduleMatrix
@@ -1387,6 +1647,8 @@ export default function App() {
               onBalanceSundays={handleBalanceSundays}
               onOpenBatchModal={() => setBatchModalOpen(true)}
               onOpenTeamTab={() => setActiveTab('team')}
+              onOpenHrTab={() => setActiveTab('hr')}
+              onExportIndividualPdf={handleExportIndividualPdf}
               onRemoveEmployee={handleRemoveEmployee}
               onUpdateEmployeeField={handleUpdateEmployeeField}
               onToggleEmployeeDay={handleToggleEmployeeDay}
@@ -1400,6 +1662,9 @@ export default function App() {
         {activeTab === 'team' && (
           <TeamRosterView
             scale={activeScale}
+            scales={scales}
+            onSwitchScale={handleSwitchScale}
+            onOpenRegisterCompany={() => setRegisterCompanyModalOpen(true)}
             onAddEmployees={handleAddEmployees}
             onUpdateEmployeeField={handleUpdateEmployeeField}
             onUpdateEmployeeShiftConfig={handleUpdateEmployeeShiftConfig}
@@ -1408,6 +1673,25 @@ export default function App() {
             onClearEmployees={handleClearEmployees}
             onOpenBatchModal={() => setBatchModalOpen(true)}
             onGenerateAndViewMatrix={() => handleGenerateCycle(true, true)}
+            onExportIndividualPdf={handleExportIndividualPdf}
+          />
+        )}
+
+        {activeTab === 'hr' && (
+          <HrManagementView
+            scale={activeScale}
+            calc={calc}
+            onChangeCalendarPeriod={handleChangeCalendarPeriod}
+            onResetNationalHolidays={handleResetNationalHolidays}
+            onAddHoliday={handleAddHoliday}
+            onToggleHolidayComp={handleToggleHolidayComp}
+            onDeleteHoliday={handleDeleteHoliday}
+            onAddAbsence={handleAddAbsence}
+            onDeleteAbsence={handleDeleteAbsence}
+            onAddRoleRequirement={handleAddRoleRequirement}
+            onDeleteRoleRequirement={handleDeleteRoleRequirement}
+            onExecuteShiftSwap={handleExecuteShiftSwap}
+            onExportIndividualPdf={handleExportIndividualPdf}
           />
         )}
 
@@ -1426,6 +1710,8 @@ export default function App() {
               onBalanceSundays={handleBalanceSundays}
               onOpenBatchModal={() => setBatchModalOpen(true)}
               onOpenTeamTab={() => setActiveTab('team')}
+              onOpenHrTab={() => setActiveTab('hr')}
+              onExportIndividualPdf={handleExportIndividualPdf}
               onRemoveEmployee={handleRemoveEmployee}
               onUpdateEmployeeField={handleUpdateEmployeeField}
               onToggleEmployeeDay={handleToggleEmployeeDay}
@@ -1468,6 +1754,7 @@ export default function App() {
                   false
                 )
               }
+              onUpdateBenefits={handleUpdateBenefits}
             />
           </>
         )}
@@ -1581,6 +1868,13 @@ export default function App() {
         scale={activeScale}
         onClose={() => setBatchModalOpen(false)}
         onApplyBatch={handleApplyBatchTeam}
+      />
+
+      <RegisterCompanyModal
+        open={registerCompanyModalOpen}
+        defaultSalary={activeScale.defaultSalary}
+        onClose={() => setRegisterCompanyModalOpen(false)}
+        onRegister={handleRegisterCompany}
       />
     </div>
   );

@@ -21,6 +21,7 @@ interface HomeViewProps {
   generatedCount: number;
   recentGenerated: GeneratedScaleEntry[];
   onNavigate: (tab: WorkspaceTab) => void;
+  onOpenRegisterCompany: () => void;
   onOpenNewScale: () => void;
   onOpenBatchModal: () => void;
 }
@@ -77,6 +78,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
   generatedCount,
   recentGenerated,
   onNavigate,
+  onOpenRegisterCompany,
   onOpenNewScale,
   onOpenBatchModal,
 }) => {
@@ -143,12 +145,20 @@ export const HomeView: React.FC<HomeViewProps> = ({
               <div className="flex items-center gap-3 flex-wrap">
                 <button
                   type="button"
-                  onClick={() => onNavigate('overview')}
+                  onClick={onOpenRegisterCompany}
                   className="wfm-btn-gradient inline-flex items-center gap-2 px-5 py-2.5 rounded-lg text-xs sm:text-sm font-semibold text-white whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   <Building2 className="w-4 h-4" />
-                  <span>Abrir Visão por Empresa</span>
+                  <span>Cadastrar Empresa</span>
                   <ArrowRight className="w-4 h-4" />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => onNavigate('overview')}
+                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg text-xs sm:text-sm font-semibold bg-white/10 hover:bg-white/15 border border-white/15 text-white backdrop-blur-sm transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <span>Visão por Empresa</span>
                 </button>
 
                 <button
@@ -279,14 +289,23 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   cobertura média e alertas legais de cada organização.
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={() => onNavigate('overview')}
-                className="w-full inline-flex items-center justify-between px-3.5 py-2 rounded-lg text-xs font-semibold bg-gradient-to-r from-slate-900 to-slate-800 hover:from-emerald-600 hover:to-teal-600 dark:from-slate-800 dark:to-slate-800 dark:hover:from-emerald-600 dark:hover:to-teal-600 text-white transition-all cursor-pointer"
-              >
-                <span>Ver empresas e escalas</span>
-                <ArrowRight className="w-3.5 h-3.5" />
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => onNavigate('overview')}
+                  className="flex-1 inline-flex items-center justify-between px-3.5 py-2 rounded-lg text-xs font-semibold bg-gradient-to-r from-slate-900 to-slate-800 hover:from-emerald-600 hover:to-teal-600 dark:from-slate-800 dark:to-slate-800 dark:hover:from-emerald-600 dark:hover:to-teal-600 text-white transition-all cursor-pointer"
+                >
+                  <span>Ver empresas</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={onOpenRegisterCompany}
+                  className="px-3 py-2 rounded-lg text-xs font-semibold border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  + Empresa
+                </button>
+              </div>
             </div>
           </article>
 

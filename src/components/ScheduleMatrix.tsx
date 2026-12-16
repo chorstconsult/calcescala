@@ -1,8 +1,24 @@
 import React from 'react';
-import { CalendarCheck, Trash2, Users } from 'lucide-react';
-import { DAYS, LEGAL_STAGES, SCALE_MODELS } from '../constants/wfmRules';
+import { CalendarCheck, CalendarRange, FileDown, Trash2, Users } from 'lucide-react';
+import {
+  getCalendarSlotForDate,
+  getSlotForWeekAndDay,
+} from '../constants/brazilHolidays';
+import {
+  ABSENCE_TYPE_META,
+  CONTRACT_TYPE_META,
+  DAYS,
+  LEGAL_STAGES,
+  SCALE_MODELS,
+  createEmptyMonthExtraDays,
+} from '../constants/wfmRules';
 import type { DayKey, ScaleCalculationResult, ScaleRecord } from '../types/wfm';
-import { analyzeShift, formatDuration } from '../utils/wfmEngine';
+import {
+  analyzeShift,
+  formatDuration,
+  getEmployeeAbsenceOnDate,
+  getScaleCalendarPeriod,
+} from '../utils/wfmEngine';
 
 interface ScheduleMatrixProps {
   scale: ScaleRecord;
@@ -11,6 +27,8 @@ interface ScheduleMatrixProps {
   onBalanceSundays: () => void;
   onOpenBatchModal: () => void;
   onOpenTeamTab: () => void;
+  onOpenHrTab?: () => void;
+  onExportIndividualPdf?: (empIdx: number) => void;
   onRemoveEmployee: (empIdx: number) => void;
   onUpdateEmployeeField: (
     empIdx: number,
@@ -24,10 +42,10 @@ interface ScheduleMatrixProps {
     field: 'start' | 'end',
     val: string
   ) => void;
-  onToggleExtraDay: (empIdx: number, extraIdx: 0 | 1) => void;
+  onToggleExtraDay: (empIdx: number, extraIdx: 0 | 1 | 2) => void;
   onUpdateExtraShiftTime: (
     empIdx: number,
-    extraIdx: 0 | 1,
+    extraIdx: 0 | 1 | 2,
     field: 'start' | 'end',
     val: string
   ) => void;
@@ -40,6 +58,8 @@ export const ScheduleMatrix: React.FC<ScheduleMatrixProps> = ({
   onBalanceSundays,
   onOpenBatchModal,
   onOpenTeamTab,
+  onOpenHrTab,
+  onExportIndividualPdf,
   onRemoveEmployee,
   onUpdateEmployeeField,
   onToggleEmployeeDay,
@@ -49,30 +69,33 @@ export const ScheduleMatrix: React.FC<ScheduleMatrixProps> = ({
 }) => {
   const stage = LEGAL_STAGES[scale.legalStage];
   const model = SCALE_MODELS[scale.scaleModel] || SCALE_MODELS['5x2'];
+  const calInfo = getScaleCalendarPeriod(scale);
   const isExtraClosingTab = scale.activeWeek === 4;
+  const displayWeekIdx = Math.min(3, Math.max(0, scale.activeWeek));
 
   return (
     <section className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 overflow-hidden print-full">
       <div className="p-5 border-b border-slate-200 dark:border-slate-800 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div>
-          <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400 mb-1">
-            <span>05. Grade Mensal</span>
+          <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400 mb-1 flex-wrap">
+            <span>05. Grade Mensal Real</span>
+            <span aria-hidden="true">·</span>
+            <span className="font-semibold text-slate-700 dark:text-slate-200">
+              {calInfo.monthLabel} ({calInfo.daysInMonth} dias)
+            </span>
             <span aria-hidden="true">·</span>
             <span>{model.badge}</span>
-            <span aria-hidden="true">·</span>
-            <span>Ciclo 4 Semanas</span>
           </div>
           <h2 className="font-bold text-slate-900 dark:text-white text-base sm:text-lg">
-            Grade Interativa de Turnos e Folgas
+            Grade Interativa de Turnos, Feriados &amp; Ausências
           </h2>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-            Alterne entre as 4 semanas do ciclo para editar turnos ou folgas. A
-            auditoria valida o teto semanal, intervalos, interjornada (11h) e
-            domingos.
+            Datas reais vinculadas ao calendário de {calInfo.monthLabel}. Feriados
+            e férias/atestados aparecem destacados diretamente na grade.
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5 no-print">
+        <div className="flex flex-wrap items-center gap-2 no-print">
           <div className="inline-flex flex-wrap rounded-lg bg-slate-100 dark:bg-slate-800 p-1 border border-slate-200 dark:border-slate-700">
             {[0, 1, 2, 3].map((wIdx) => {
               const isSelected = scale.activeWeek === wIdx;
@@ -87,22 +110,35 @@ export const ScheduleMatrix: React.FC<ScheduleMatrixProps> = ({
                       : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white font-medium'
                   }`}
                 >
-                  Semana {wIdx + 1}
+                  Sem. {wIdx + 1}
                 </button>
               );
             })}
+            {calInfo.extraDaysCount > 0 && (
+              <button
+                type="button"
+                onClick={() => onSelectWeek(4)}
+                className={`px-3 py-1.5 rounded-md text-xs transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  isExtraClosingTab
+                    ? 'bg-emerald-600 text-white font-bold'
+                    : 'text-emerald-700 dark:text-emerald-400 hover:text-emerald-900 dark:hover:text-emerald-200 font-semibold'
+                }`}
+              >
+                Dias 29–{calInfo.daysInMonth}
+              </button>
+            )}
+          </div>
+
+          {onOpenHrTab && (
             <button
               type="button"
-              onClick={() => onSelectWeek(4)}
-              className={`px-3 py-1.5 rounded-md text-xs transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                isExtraClosingTab
-                  ? 'bg-emerald-600 text-white font-bold'
-                  : 'text-emerald-700 dark:text-emerald-400 hover:text-emerald-900 dark:hover:text-emerald-200 font-semibold'
-              }`}
+              onClick={onOpenHrTab}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
-              Dias 29–30 (Mês 30d)
+              <CalendarRange className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+              <span>Feriados / Férias</span>
             </button>
-          </div>
+          )}
 
           <button
             type="button"
@@ -110,7 +146,7 @@ export const ScheduleMatrix: React.FC<ScheduleMatrixProps> = ({
             className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold bg-slate-900 hover:bg-slate-800 dark:bg-emerald-600 dark:hover:bg-emerald-500 text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             <Users className="w-3.5 h-3.5" />
-            <span>Montar Turnos / Lote</span>
+            <span>Turnos / Lote</span>
           </button>
 
           <button
@@ -125,10 +161,10 @@ export const ScheduleMatrix: React.FC<ScheduleMatrixProps> = ({
       </div>
 
       <div className="overflow-x-auto">
-        <table className="w-full text-left border-collapse min-w-[1060px]">
+        <table className="w-full text-left border-collapse min-w-[1080px]">
           <thead>
             <tr className="bg-slate-50 dark:bg-slate-800/70 border-b border-slate-200 dark:border-slate-800 text-xs font-semibold text-slate-600 dark:text-slate-300">
-              <th className="py-3 px-4 w-60">Colaborador, Cargo &amp; Salário</th>
+              <th className="py-3 px-4 w-64">Colaborador, Cargo &amp; Contrato</th>
               <th
                 className="py-3 px-2 text-center w-16"
                 title="Escala dominical quinzenal (máx. 2 domingos/mês — CLT Art. 386)"
@@ -137,21 +173,66 @@ export const ScheduleMatrix: React.FC<ScheduleMatrixProps> = ({
               </th>
               {isExtraClosingTab ? (
                 <>
-                  <th className="py-3 px-2">Dia 29 (Fechamento Mês 30d)</th>
-                  <th className="py-3 px-2">Dia 30 (Fechamento Mês 30d)</th>
-                  <th colSpan={5} className="py-3 px-2 text-slate-400 font-normal">
-                    Fechamento mensal para atingir {model.minMonthlyRest30d} folgas em 30 dias ({model.id})
+                  {Array.from({ length: calInfo.extraDaysCount }, (_, idx) => {
+                    const slot = getCalendarSlotForDate(
+                      calInfo.year,
+                      calInfo.month,
+                      29 + idx
+                    );
+                    const hol = calInfo.holidayMap.get(slot.dateIso);
+                    return (
+                      <th key={idx} className="py-2.5 px-2">
+                        <div>
+                          Dia {29 + idx} · {DAYS[slot.dowIdx].short} ({slot.dateBr})
+                        </div>
+                        {hol && (
+                          <div className="text-[10px] font-bold text-rose-600 dark:text-rose-400 truncate max-w-[130px]" title={hol.name}>
+                            ★ {hol.name}
+                          </div>
+                        )}
+                      </th>
+                    );
+                  })}
+                  <th
+                    colSpan={Math.max(1, 7 - calInfo.extraDaysCount)}
+                    className="py-2.5 px-2 text-slate-400 font-normal"
+                  >
+                    Fechamento mensal ({calInfo.daysInMonth} dias · mín.{' '}
+                    {calc.employeeRows[0]?.minMonthlyRestRequired ?? model.minMonthlyRest30d}{' '}
+                    folgas em {model.id})
                   </th>
                 </>
               ) : (
-                DAYS.map((d) => (
-                  <th key={d.key} className="py-3 px-2">
-                    {d.label.replace('-feira', '')}
-                  </th>
-                ))
+                DAYS.map((d) => {
+                  const slot = getSlotForWeekAndDay(
+                    calInfo.year,
+                    calInfo.month,
+                    displayWeekIdx,
+                    d.key
+                  );
+                  const hol = calInfo.holidayMap.get(slot.dateIso);
+                  return (
+                    <th key={d.key} className="py-2.5 px-2">
+                      <div className="flex items-center justify-between gap-1">
+                        <span>{d.label.replace('-feira', '')}</span>
+                        <span className="font-mono text-[11px] text-slate-400">
+                          {slot.dateBr}
+                        </span>
+                      </div>
+                      {hol && (
+                        <div
+                          className="text-[10px] font-bold text-rose-600 dark:text-rose-400 truncate max-w-[115px]"
+                          title={`${hol.name} (${hol.compensation === 'pay_100' ? 'Adic. 100%' : 'Folga Comp.'})`}
+                        >
+                          ★ {hol.name}
+                        </div>
+                      )}
+                    </th>
+                  );
+                })
               )}
               <th className="py-3 px-4 text-right w-48">
-                Semana, Domingos &amp; Mês 30d
+                Semana, Domingos &amp; Mês
               </th>
             </tr>
           </thead>
@@ -159,11 +240,9 @@ export const ScheduleMatrix: React.FC<ScheduleMatrixProps> = ({
           <tbody className="divide-y divide-slate-100 dark:divide-slate-800 text-xs">
             {scale.employees.map((emp, empIdx) => {
               const rowAudit = calc.employeeRows[empIdx];
-              const activeWeekObj = emp.weeks[Math.min(3, Math.max(0, scale.activeWeek))];
-              const extraDays = emp.monthExtraDays ?? [
-                { working: empIdx % 2 === 0, start: emp.shiftStart || '08:00', end: emp.shiftEnd || '17:24' },
-                { working: empIdx % 2 !== 0, start: emp.shiftStart || '08:00', end: emp.shiftEnd || '17:24' },
-              ];
+              const activeWeekObj = emp.weeks[displayWeekIdx];
+              const extraDays = emp.monthExtraDays ?? createEmptyMonthExtraDays();
+              const cMeta = CONTRACT_TYPE_META[emp.contractType || 'clt'];
 
               return (
                 <tr
@@ -181,6 +260,16 @@ export const ScheduleMatrix: React.FC<ScheduleMatrixProps> = ({
                         }
                         className="w-full font-bold text-xs text-slate-900 dark:text-white bg-transparent border-b border-transparent hover:border-slate-300 focus:border-slate-900 dark:focus:border-emerald-400 focus:outline-none pb-0.5"
                       />
+                      {onExportIndividualPdf && (
+                        <button
+                          type="button"
+                          onClick={() => onExportIndividualPdf(empIdx)}
+                          title={`PDF individual assinável de ${emp.name}`}
+                          className="p-1 rounded text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 cursor-pointer shrink-0 no-print"
+                        >
+                          <FileDown className="w-3.5 h-3.5" />
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={() => onRemoveEmployee(empIdx)}
@@ -217,11 +306,19 @@ export const ScheduleMatrix: React.FC<ScheduleMatrixProps> = ({
                         className="w-20 text-[11px] font-mono font-semibold text-slate-800 dark:text-slate-100 bg-slate-100 dark:bg-slate-800 rounded px-2 py-0.5 tabular-nums border border-transparent focus:border-slate-400 focus:outline-none"
                       />
                     </div>
-                    {emp.shiftMode === 'fixed' && emp.shiftStart && emp.shiftEnd && (
-                      <div className="text-[10px] font-mono text-slate-500 dark:text-slate-400 mt-1">
-                        {emp.shiftLabel || 'Turno'}: {emp.shiftStart}–{emp.shiftEnd}
-                      </div>
-                    )}
+                    <div className="text-[10px] font-mono text-slate-500 dark:text-slate-400 mt-1 flex items-center gap-1.5">
+                      <span>{cMeta.shortLabel}</span>
+                      {emp.shiftMode === 'fixed' && emp.shiftStart && emp.shiftEnd && (
+                        <span>
+                          · {emp.shiftStart}–{emp.shiftEnd}
+                        </span>
+                      )}
+                      {emp.restrictNightShift && (
+                        <span className="text-amber-700 dark:text-amber-400 font-semibold">
+                          · S/Not.
+                        </span>
+                      )}
+                    </div>
                   </td>
 
                   <td className="py-2.5 px-2 text-center align-middle">
@@ -243,7 +340,29 @@ export const ScheduleMatrix: React.FC<ScheduleMatrixProps> = ({
 
                   {isExtraClosingTab ? (
                     <>
-                      {([0, 1] as const).map((extraIdx) => {
+                      {Array.from({ length: calInfo.extraDaysCount }, (_, idx) => {
+                        const extraIdx = idx as 0 | 1 | 2;
+                        const slot = getCalendarSlotForDate(
+                          calInfo.year,
+                          calInfo.month,
+                          29 + idx
+                        );
+                        const abs = getEmployeeAbsenceOnDate(
+                          scale,
+                          emp.id,
+                          slot.dateIso
+                        );
+                        if (abs) {
+                          return (
+                            <td key={extraIdx} className="py-2 px-1.5 align-top">
+                              <div className="w-full h-[54px] rounded-lg border border-amber-300 dark:border-amber-800 bg-amber-50/70 dark:bg-amber-950/30 flex flex-col items-center justify-center text-[10px] font-bold text-amber-800 dark:text-amber-300">
+                                <span>{ABSENCE_TYPE_META[abs.type].shortLabel}</span>
+                                <span className="font-normal text-[9px]">Dia {29 + idx}</span>
+                              </div>
+                            </td>
+                          );
+                        }
+
                         const cell = extraDays[extraIdx];
                         if (!cell || !cell.working) {
                           return (
@@ -311,20 +430,52 @@ export const ScheduleMatrix: React.FC<ScheduleMatrixProps> = ({
                           </td>
                         );
                       })}
-                      <td colSpan={5} className="py-2 px-3 align-middle text-[11px] text-slate-500 dark:text-slate-400">
+                      <td
+                        colSpan={Math.max(1, 7 - calInfo.extraDaysCount)}
+                        className="py-2 px-3 align-middle text-[11px] text-slate-500 dark:text-slate-400"
+                      >
                         {rowAudit?.monthlyRestOk ? (
                           <span className="text-emerald-700 dark:text-emerald-400 font-semibold">
-                            Meta mensal de folgas atingida ({rowAudit.monthlyRestDays} folgas em 30 dias).
+                            Meta mensal atingida ({rowAudit.monthlyRestDays} folgas em {calInfo.daysInMonth}d).
                           </span>
                         ) : (
                           <span className="text-amber-700 dark:text-amber-400 font-semibold">
-                            Abaixo do mínimo de {rowAudit?.minMonthlyRestRequired ?? model.minMonthlyRest30d} folgas em 30 dias.
+                            Abaixo do mínimo de {rowAudit?.minMonthlyRestRequired ?? model.minMonthlyRest30d} folgas em {calInfo.daysInMonth}d.
                           </span>
                         )}
                       </td>
                     </>
                   ) : (
                     DAYS.map((d) => {
+                      const slot = getSlotForWeekAndDay(
+                        calInfo.year,
+                        calInfo.month,
+                        displayWeekIdx,
+                        d.key
+                      );
+                      const abs = getEmployeeAbsenceOnDate(
+                        scale,
+                        emp.id,
+                        slot.dateIso
+                      );
+                      const hol = calInfo.holidayMap.get(slot.dateIso);
+
+                      if (abs) {
+                        return (
+                          <td key={d.key} className="py-2 px-1.5 align-top">
+                            <div
+                              title={`${ABSENCE_TYPE_META[abs.type].label} (${slot.dateBr})`}
+                              className="w-full h-[54px] rounded-lg border border-amber-300 dark:border-amber-800 bg-amber-50/80 dark:bg-amber-950/30 flex flex-col items-center justify-center text-[10px] font-bold text-amber-800 dark:text-amber-300"
+                            >
+                              <span>{ABSENCE_TYPE_META[abs.type].shortLabel}</span>
+                              <span className="font-mono font-normal text-[9px]">
+                                {slot.dateBr}
+                              </span>
+                            </div>
+                          </td>
+                        );
+                      }
+
                       const cell = activeWeekObj?.[d.key] ?? {
                         working: false,
                         start: '08:00',
@@ -361,7 +512,9 @@ export const ScheduleMatrix: React.FC<ScheduleMatrixProps> = ({
                         <td key={d.key} className="py-2 px-1.5 align-top">
                           <div
                             className={`rounded-lg border p-1.5 space-y-1 ${
-                              overDaily
+                              hol
+                                ? 'border-rose-300 dark:border-rose-800 bg-rose-50/50 dark:bg-rose-950/20'
+                                : overDaily
                                 ? 'border-amber-400 bg-amber-50/50 dark:bg-amber-950/25'
                                 : 'border-emerald-200 dark:border-emerald-800/70 bg-emerald-50/40 dark:bg-emerald-950/20'
                             }`}
@@ -369,13 +522,23 @@ export const ScheduleMatrix: React.FC<ScheduleMatrixProps> = ({
                             <div className="flex items-center justify-between gap-1">
                               <span
                                 className={`text-[11px] font-mono font-bold tabular-nums ${
-                                  overDaily
+                                  hol
+                                    ? 'text-rose-700 dark:text-rose-300'
+                                    : overDaily
                                     ? 'text-amber-700 dark:text-amber-300'
                                     : 'text-emerald-700 dark:text-emerald-300'
                                 }`}
                               >
                                 {formatDuration(info.workedMins)}
                               </span>
+                              {hol && (
+                                <span
+                                  className="text-[10px] font-bold text-rose-600 dark:text-rose-400"
+                                  title={hol.name}
+                                >
+                                  ★Fer.
+                                </span>
+                              )}
                               {hasNight && (
                                 <span
                                   className="text-[10px] font-mono font-bold text-blue-700 dark:text-blue-300"
@@ -458,7 +621,7 @@ export const ScheduleMatrix: React.FC<ScheduleMatrixProps> = ({
                       (máx {rowAudit?.maxSundaysAllowed ?? 2})
                     </div>
                     <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                      Folgas (30d):{' '}
+                      Folgas ({calInfo.daysInMonth}d):{' '}
                       <strong
                         className={
                           rowAudit?.monthlyRestOk
@@ -519,8 +682,7 @@ export const ScheduleMatrix: React.FC<ScheduleMatrixProps> = ({
       {/* Daily Coverage Footer */}
       <div className="bg-slate-50 dark:bg-slate-800/40 border-t border-slate-200 dark:border-slate-800 p-4">
         <div className="text-xs font-semibold text-slate-600 dark:text-slate-300 mb-3">
-          Cobertura Diária na Semana {scale.activeWeek + 1} (Horas Trabalhadas
-          vs. Demanda)
+          Cobertura Diária Real na Semana {displayWeekIdx + 1} (Descontando Férias/Afastamentos vs. Demanda)
         </div>
         <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2.5 tabular-nums">
           {calc.dailyCoverage.map((item) => (
