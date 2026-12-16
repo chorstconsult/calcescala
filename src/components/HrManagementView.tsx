@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeftRight,
@@ -30,6 +30,7 @@ import type {
 } from '../types/wfm';
 import {
   analyzeShift,
+  calculateTeamVacations,
   formatCurrency,
   formatDuration,
   getScaleCalendarPeriod,
@@ -46,6 +47,7 @@ interface HrManagementViewProps {
   onDeleteHoliday: (holidayId: string) => void;
   onAddAbsence: (absence: EmployeeAbsence) => void;
   onDeleteAbsence: (absenceId: string) => void;
+  onUpdateEmployeeAdmission?: (empIdx: number, admissionDate: string) => void;
   onAddRoleRequirement: (req: RoleRequirement) => void;
   onDeleteRoleRequirement: (reqId: string) => void;
   onExecuteShiftSwap: (
@@ -70,6 +72,7 @@ export const HrManagementView: React.FC<HrManagementViewProps> = ({
   onDeleteHoliday,
   onAddAbsence,
   onDeleteAbsence,
+  onUpdateEmployeeAdmission,
   onAddRoleRequirement,
   onDeleteRoleRequirement,
   onExecuteShiftSwap,
@@ -85,7 +88,7 @@ export const HrManagementView: React.FC<HrManagementViewProps> = ({
   const [holName, setHolName] = useState('');
   const [holComp, setHolComp] = useState<'pay_100' | 'comp_off'>('pay_100');
 
-  // Absence form state
+  // Absence form & CLT vacation simulator state
   const [absEmpId, setAbsEmpId] = useState(scale.employees[0]?.id || '');
   const [absType, setAbsType] = useState<AbsenceType>('vacation');
   const [absStart, setAbsStart] = useState(
@@ -95,6 +98,10 @@ export const HrManagementView: React.FC<HrManagementViewProps> = ({
     `${calInfo.year}-${String(calInfo.month).padStart(2, '0')}-14`
   );
   const [absNotes, setAbsNotes] = useState('');
+  const [vacSimDays, setVacSimDays] = useState<10 | 15 | 20 | 30>(30);
+  const [vacSellAbono, setVacSellAbono] = useState(false);
+  const [vacPrefillNotice, setVacPrefillNotice] = useState('');
+  const absenceFormRef = React.useRef<HTMLElement | null>(null);
 
   // Role requirement form state
   const distinctRoles = useMemo(() => {
@@ -113,6 +120,33 @@ export const HrManagementView: React.FC<HrManagementViewProps> = ({
   const [swapFromIdx, setSwapFromIdx] = useState(0);
   const [swapToIdx, setSwapToIdx] = useState(scale.employees.length > 1 ? 1 : 0);
   const [swapReason, setSwapReason] = useState('Troca acordada entre colaboradores');
+
+  useEffect(() => {
+    const prefix = `${calInfo.year}-${String(calInfo.month).padStart(2, '0')}`;
+    setHolDate(`${prefix}-15`);
+    setAbsStart(`${prefix}-05`);
+    setAbsEnd(`${prefix}-14`);
+  }, [calInfo.year, calInfo.month]);
+
+  useEffect(() => {
+    setAbsEmpId((prev) =>
+      scale.employees.some((e) => e.id === prev)
+        ? prev
+        : scale.employees[0]?.id || ''
+    );
+    const maxIdx = Math.max(0, scale.employees.length - 1);
+    setSwapFromIdx((prev) => Math.min(prev, maxIdx));
+    setSwapToIdx((prev) => {
+      if (scale.employees.length <= 1) return 0;
+      const clamped = Math.min(prev, maxIdx);
+      return clamped === 0 && scale.employees.length > 1 ? 1 : clamped;
+    });
+  }, [scale.id, scale.employees]);
+
+  useEffect(() => {
+    setSwapWeekIdx(scale.activeWeek > 3 ? 0 : scale.activeWeek);
+    setReqRole(distinctRoles[0] || 'Operacional');
+  }, [scale.id, distinctRoles, scale.activeWeek]);
 
   const swapValidation = useMemo(() => {
     if (scale.employees.length < 2) return null;
@@ -137,6 +171,42 @@ export const HrManagementView: React.FC<HrManagementViewProps> = ({
   const roleRequirements = scale.roleRequirements ?? [];
   const shiftSwaps = scale.shiftSwaps ?? [];
 
+  const teamVacations = useMemo(() => calculateTeamVacations(scale), [scale]);
+  const vacRiskCount = useMemo(
+    () =>
+      teamVacations.filter(
+        (v) => v.status === 'overdue' || v.status === 'due_soon'
+      ).length,
+    [teamVacations]
+  );
+  const selectedVacSummary = useMemo(
+    () =>
+      teamVacations.find((v) => v.employeeId === absEmpId) ||
+      teamVacations[0] ||
+      null,
+    [teamVacations, absEmpId]
+  );
+
+  const handlePrefillVacation = (employeeId: string, days: 10 | 15 | 20 | 30, withAbono: boolean) => {
+    const startDt = new Date(calInfo.year, calInfo.month - 1, 1);
+    const endDt = new Date(calInfo.year, calInfo.month - 1, days);
+    const toIso = (d: Date) =>
+      `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(
+        d.getDate()
+      ).padStart(2, '0')}`;
+    setAbsEmpId(employeeId);
+    setAbsType('vacation');
+    setAbsStart(toIso(startDt));
+    setAbsEnd(toIso(endDt));
+    setAbsNotes(
+      `Férias CLT (${days}d gozo${withAbono ? ' + 10d abono Art. 143' : ''})`
+    );
+    setVacPrefillNotice(
+      `Campos preenchidos para ${days} dia(s) de gozo. Revise as datas e clique em "Lançar".`
+    );
+    absenceFormRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  };
+
   const handleCreateHoliday = (e: React.FormEvent) => {
     e.preventDefault();
     if (!holDate || !holName.trim()) return;
@@ -152,12 +222,13 @@ export const HrManagementView: React.FC<HrManagementViewProps> = ({
 
   const handleCreateAbsence = (e: React.FormEvent) => {
     e.preventDefault();
-    const empId = absEmpId || scale.employees[0]?.id;
-    if (!empId || !absStart || !absEnd) return;
+    const matchedEmp =
+      scale.employees.find((emp) => emp.id === absEmpId) || scale.employees[0];
+    if (!matchedEmp || !absStart || !absEnd) return;
     const finalEnd = absEnd < absStart ? absStart : absEnd;
     onAddAbsence({
       id: `abs_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-      employeeId: empId,
+      employeeId: matchedEmp.id,
       startDate: absStart,
       endDate: finalEnd,
       type: absType,
@@ -460,7 +531,7 @@ export const HrManagementView: React.FC<HrManagementViewProps> = ({
       {/* TAB 2: ABSENCES & VACATIONS */}
       {subTab === 'absences' && (
         <div className="space-y-5">
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 tabular-nums">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 tabular-nums">
             <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-4">
               <div className="text-xs text-slate-500 dark:text-slate-400">
                 Ausências no Mês ({calInfo.monthLabel})
@@ -485,15 +556,42 @@ export const HrManagementView: React.FC<HrManagementViewProps> = ({
                 {Math.ceil(calc.totalAbsentDaysInMonth / 21)} folguista(s)
               </div>
             </div>
+            <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-4">
+              <div className="text-xs text-slate-500 dark:text-slate-400">
+                Alertas Concessivo / Dobra (Art. 137)
+              </div>
+              <div
+                className={`text-lg font-extrabold font-mono mt-1 ${
+                  vacRiskCount > 0
+                    ? 'text-rose-600 dark:text-rose-400'
+                    : 'text-emerald-700 dark:text-emerald-400'
+                }`}
+              >
+                {vacRiskCount} colaborador(es)
+              </div>
+            </div>
           </div>
 
-          <section className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-5 space-y-4">
-            <h2 className="font-bold text-sm text-slate-900 dark:text-white border-b border-slate-100 dark:border-slate-800 pb-3">
-              Registrar Férias, Atestado Médico ou Folga de Banco de Horas
-            </h2>
+          <section
+            ref={absenceFormRef}
+            className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-5 space-y-4"
+          >
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 dark:border-slate-800 pb-3">
+              <h2 className="font-bold text-sm text-slate-900 dark:text-white">
+                Registrar Férias, Atestado Médico ou Folga de Banco de Horas
+              </h2>
+              {vacPrefillNotice && (
+                <span className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">
+                  {vacPrefillNotice}
+                </span>
+              )}
+            </div>
 
             <form
-              onSubmit={handleCreateAbsence}
+              onSubmit={(e) => {
+                setVacPrefillNotice('');
+                handleCreateAbsence(e);
+              }}
               className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-end text-xs"
             >
               <div className="sm:col-span-3">
@@ -512,7 +610,7 @@ export const HrManagementView: React.FC<HrManagementViewProps> = ({
                   ))}
                 </select>
               </div>
-              <div className="sm:col-span-3">
+              <div className="sm:col-span-2">
                 <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
                   Motivo / Tipo
                 </label>
@@ -553,10 +651,22 @@ export const HrManagementView: React.FC<HrManagementViewProps> = ({
                 />
               </div>
               <div className="sm:col-span-2">
+                <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  Observação (Opcional)
+                </label>
+                <input
+                  type="text"
+                  value={absNotes}
+                  onChange={(e) => setAbsNotes(e.target.value)}
+                  placeholder="Ex.: 1º período, CID..."
+                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-2 text-slate-900 dark:text-white"
+                />
+              </div>
+              <div className="sm:col-span-1">
                 <button
                   type="submit"
                   disabled={scale.employees.length === 0}
-                  className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg font-semibold bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white cursor-pointer"
+                  className="w-full inline-flex items-center justify-center gap-1 px-2.5 py-2 rounded-lg font-semibold bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white cursor-pointer whitespace-nowrap shrink-0"
                 >
                   <Plus className="w-3.5 h-3.5" />
                   <span>Lançar</span>
@@ -576,6 +686,7 @@ export const HrManagementView: React.FC<HrManagementViewProps> = ({
                       <th className="py-2.5 px-3">Colaborador</th>
                       <th className="py-2.5 px-3">Tipo de Ausência</th>
                       <th className="py-2.5 px-3">Período</th>
+                      <th className="py-2.5 px-3">Observação</th>
                       <th className="py-2.5 px-3 text-right">Ação</th>
                     </tr>
                   </thead>
@@ -593,17 +704,291 @@ export const HrManagementView: React.FC<HrManagementViewProps> = ({
                           <td className="py-2.5 px-3 text-slate-700 dark:text-slate-300">
                             {meta.label}
                           </td>
-                          <td className="py-2.5 px-3 font-mono text-slate-600 dark:text-slate-300">
+                          <td className="py-2.5 px-3 font-mono text-slate-600 dark:text-slate-300 whitespace-nowrap">
                             {formatDateBr(ab.startDate)} até{' '}
                             {formatDateBr(ab.endDate)}
+                          </td>
+                          <td className="py-2.5 px-3 text-slate-500 dark:text-slate-400">
+                            {ab.notes || '—'}
                           </td>
                           <td className="py-2.5 px-3 text-right">
                             <button
                               type="button"
                               onClick={() => onDeleteAbsence(ab.id)}
+                              title="Remover lançamento"
                               className="p-1.5 rounded text-slate-400 hover:text-red-600 cursor-pointer"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+
+          {/* CLT VACATION CONTROL & FINANCIAL SIMULATOR */}
+          <section className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-5 space-y-5">
+            <div className="flex flex-col md:flex-row md:items-center justify-between gap-2 border-b border-slate-100 dark:border-slate-800 pb-3">
+              <div>
+                <h2 className="font-bold text-sm text-slate-900 dark:text-white">
+                  Controle de Admissão &amp; Cálculo de Férias CLT (Arts. 130, 134, 137 &amp; 143)
+                </h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                  Período aquisitivo, avos proporcionais (regra ≥15 dias), limite
+                  concessivo antes da dobra salarial, 1/3 constitucional e simulação de abono pecuniário.
+                </p>
+              </div>
+            </div>
+
+            {selectedVacSummary && (
+              <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 p-4 space-y-4">
+                <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                  <div>
+                    <div className="text-[11px] font-semibold uppercase tracking-wider text-emerald-700 dark:text-emerald-400">
+                      Simulador Individual de Férias
+                    </div>
+                    <div className="text-sm font-bold text-slate-900 dark:text-white mt-0.5">
+                      {selectedVacSummary.employeeName} · {selectedVacSummary.role}
+                      <span className="ml-2 font-mono text-xs font-normal text-slate-500 dark:text-slate-400">
+                        (Salário Base: {formatCurrency(selectedVacSummary.salary)})
+                      </span>
+                    </div>
+                    <div className="text-xs text-slate-600 dark:text-slate-300 mt-1 flex flex-wrap gap-x-4 gap-y-1">
+                      <span>
+                        Aquisitivo:{' '}
+                        <strong className="font-mono">
+                          {selectedVacSummary.aquisitiveStartIso
+                            ? `${formatDateBr(selectedVacSummary.aquisitiveStartIso)} a ${formatDateBr(selectedVacSummary.aquisitiveEndIso || '')}`
+                            : 'Informe a admissão'}
+                        </strong>
+                      </span>
+                      <span>
+                        Prazo Concessivo:{' '}
+                        <strong className="font-mono">
+                          {selectedVacSummary.concessiveEndIso
+                            ? formatDateBr(selectedVacSummary.concessiveEndIso)
+                            : '—'}
+                        </strong>
+                      </span>
+                      <span>
+                        Direito / Saldo:{' '}
+                        <strong className="font-mono">
+                          {selectedVacSummary.entitledDaysTotal}d ({selectedVacSummary.remainingDays}d livres)
+                        </strong>
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <div className="inline-flex rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 p-0.5 text-xs">
+                      {([10, 15, 20, 30] as const).map((days) => (
+                        <button
+                          key={days}
+                          type="button"
+                          onClick={() => {
+                            setVacSimDays(days);
+                            if (days === 30 && vacSellAbono) {
+                              setVacSellAbono(false);
+                            }
+                          }}
+                          className={`px-2.5 py-1 rounded-md font-mono font-semibold cursor-pointer transition-colors ${
+                            vacSimDays === days
+                              ? 'bg-emerald-600 text-white'
+                              : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                          }`}
+                        >
+                          {days}d
+                        </button>
+                      ))}
+                    </div>
+
+                    <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg px-2.5 py-1.5 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={vacSellAbono}
+                        onChange={(e) => {
+                          const checked = e.target.checked;
+                          setVacSellAbono(checked);
+                          if (checked && vacSimDays > 20) {
+                            setVacSimDays(20);
+                          }
+                        }}
+                        className="rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
+                      />
+                      <span>Abono 10d (Art. 143)</span>
+                    </label>
+
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handlePrefillVacation(
+                          selectedVacSummary.employeeId,
+                          vacSimDays,
+                          vacSellAbono
+                        )
+                      }
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-900 hover:bg-slate-800 dark:bg-emerald-600 dark:hover:bg-emerald-500 text-white cursor-pointer whitespace-nowrap shrink-0"
+                    >
+                      <Plane className="w-3.5 h-3.5" />
+                      <span>Preencher no Lançamento</span>
+                    </button>
+                  </div>
+                </div>
+
+                {(() => {
+                  const basePay = (selectedVacSummary.salary / 30) * vacSimDays;
+                  const oneThird = basePay / 3;
+                  const abonoPay = vacSellAbono
+                    ? (selectedVacSummary.salary / 30) * 10 * (4 / 3)
+                    : 0;
+                  const totalGross = basePay + oneThird + abonoPay;
+                  return (
+                    <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 tabular-nums text-xs">
+                      <div className="bg-white dark:bg-slate-900 rounded-lg border border-slate-200 dark:border-slate-800 p-3">
+                        <div className="text-slate-500 dark:text-slate-400">
+                          Salário Férias ({vacSimDays}d)
+                        </div>
+                        <div className="text-sm font-extrabold font-mono text-slate-900 dark:text-white mt-0.5">
+                          {formatCurrency(basePay)}
+                        </div>
+                      </div>
+                      <div className="bg-white dark:bg-slate-900 rounded-lg border border-slate-200 dark:border-slate-800 p-3">
+                        <div className="text-slate-500 dark:text-slate-400">
+                          1/3 Constitucional (CF Art. 7º)
+                        </div>
+                        <div className="text-sm font-extrabold font-mono text-sky-700 dark:text-sky-400 mt-0.5">
+                          {formatCurrency(oneThird)}
+                        </div>
+                      </div>
+                      <div className="bg-white dark:bg-slate-900 rounded-lg border border-slate-200 dark:border-slate-800 p-3">
+                        <div className="text-slate-500 dark:text-slate-400">
+                          Abono Pecuniário (10d + 1/3)
+                        </div>
+                        <div className="text-sm font-extrabold font-mono text-amber-700 dark:text-amber-400 mt-0.5">
+                          {formatCurrency(abonoPay)}
+                        </div>
+                      </div>
+                      <div className="bg-emerald-50/70 dark:bg-emerald-950/30 rounded-lg border border-emerald-200 dark:border-emerald-900/60 p-3">
+                        <div className="text-emerald-800 dark:text-emerald-300 font-semibold">
+                          Total Bruto Estimado
+                        </div>
+                        <div className="text-sm font-extrabold font-mono text-emerald-700 dark:text-emerald-400 mt-0.5">
+                          {formatCurrency(totalGross)}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })()}
+              </div>
+            )}
+
+            {teamVacations.length === 0 ? (
+              <p className="text-xs text-slate-500 dark:text-slate-400 py-2">
+                Cadastre colaboradores na aba Funcionários para calcular os períodos de férias.
+              </p>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse text-xs tabular-nums min-w-[920px]">
+                  <thead>
+                    <tr className="bg-slate-50 dark:bg-slate-800/70 border-b border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300">
+                      <th className="py-2.5 px-3">Colaborador</th>
+                      <th className="py-2.5 px-3">Data de Admissão</th>
+                      <th className="py-2.5 px-3">Período Aquisitivo</th>
+                      <th className="py-2.5 px-3">Limite Concessivo</th>
+                      <th className="py-2.5 px-3 text-right">Direito / Saldo</th>
+                      <th className="py-2.5 px-3 text-right">Férias (30d + 1/3)</th>
+                      <th className="py-2.5 px-3">Situação CLT</th>
+                      <th className="py-2.5 px-3 text-right">Ação</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                    {teamVacations.map((vac) => {
+                      const statusClass =
+                        vac.status === 'overdue'
+                          ? 'text-rose-700 dark:text-rose-400 font-bold'
+                          : vac.status === 'due_soon'
+                          ? 'text-amber-700 dark:text-amber-400 font-bold'
+                          : vac.status === 'available'
+                          ? 'text-emerald-700 dark:text-emerald-400 font-semibold'
+                          : 'text-slate-600 dark:text-slate-300 font-medium';
+                      return (
+                        <tr
+                          key={vac.employeeId}
+                          className={
+                            vac.employeeId === selectedVacSummary?.employeeId
+                              ? 'bg-emerald-50/40 dark:bg-emerald-950/15'
+                              : 'hover:bg-slate-50 dark:hover:bg-slate-800/30'
+                          }
+                        >
+                          <td className="py-2.5 px-3">
+                            <div className="font-bold text-slate-900 dark:text-white">
+                              {vac.employeeName}
+                            </div>
+                            <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                              {vac.role} · {formatCurrency(vac.salary)}
+                            </div>
+                          </td>
+                          <td className="py-2.5 px-3">
+                            {onUpdateEmployeeAdmission ? (
+                              <input
+                                type="date"
+                                aria-label={`Data de admissão de ${vac.employeeName}`}
+                                value={vac.admissionDate || ''}
+                                onChange={(e) =>
+                                  onUpdateEmployeeAdmission(vac.empIdx, e.target.value)
+                                }
+                                className="font-mono rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2 py-1 text-slate-900 dark:text-white text-xs"
+                              />
+                            ) : (
+                              <span className="font-mono text-slate-700 dark:text-slate-300">
+                                {vac.admissionDate ? formatDateBr(vac.admissionDate) : '—'}
+                              </span>
+                            )}
+                          </td>
+                          <td className="py-2.5 px-3 font-mono text-slate-600 dark:text-slate-300 whitespace-nowrap">
+                            {vac.aquisitiveStartIso && vac.aquisitiveEndIso
+                              ? `${formatDateBr(vac.aquisitiveStartIso)} – ${formatDateBr(vac.aquisitiveEndIso)}`
+                              : '—'}
+                          </td>
+                          <td className="py-2.5 px-3 font-mono text-slate-700 dark:text-slate-200 whitespace-nowrap">
+                            {vac.concessiveEndIso ? formatDateBr(vac.concessiveEndIso) : '—'}
+                          </td>
+                          <td className="py-2.5 px-3 text-right font-mono">
+                            <span className="font-bold text-slate-900 dark:text-white">
+                              {vac.remainingDays}d
+                            </span>
+                            <span className="text-slate-400"> / {vac.entitledDaysTotal}d</span>
+                          </td>
+                          <td className="py-2.5 px-3 text-right font-mono font-semibold text-slate-900 dark:text-white whitespace-nowrap">
+                            {formatCurrency(vac.estimatedVacationPay30d)}
+                          </td>
+                          <td className={`py-2.5 px-3 ${statusClass}`}>
+                            {vac.statusLabel}
+                          </td>
+                          <td className="py-2.5 px-3 text-right">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const suggestedDays =
+                                  vac.remainingDays >= 30
+                                    ? 30
+                                    : vac.remainingDays >= 20
+                                    ? 20
+                                    : vac.remainingDays >= 15
+                                    ? 15
+                                    : 10;
+                                setVacSimDays(suggestedDays);
+                                setVacSellAbono(false);
+                                handlePrefillVacation(vac.employeeId, suggestedDays, false);
+                              }}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md font-semibold bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/40 dark:hover:bg-emerald-900/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 cursor-pointer whitespace-nowrap shrink-0"
+                            >
+                              <Plane className="w-3 h-3" />
+                              <span>Programar</span>
                             </button>
                           </td>
                         </tr>
@@ -689,7 +1074,9 @@ export const HrManagementView: React.FC<HrManagementViewProps> = ({
                   <tr className="bg-slate-50 dark:bg-slate-800/70 border-b border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300">
                     <th className="py-2.5 px-3">Cargo / Competência</th>
                     <th className="py-2.5 px-3 text-right">Mín. Exigido / Dia</th>
-                    <th className="py-2.5 px-3 text-right">Média Escalada (Sem. {scale.activeWeek + 1})</th>
+                    <th className="py-2.5 px-3 text-right">
+                      Média Escalada (Sem. {Math.min(3, Math.max(0, scale.activeWeek)) + 1})
+                    </th>
                     <th className="py-2.5 px-3">Status</th>
                     <th className="py-2.5 px-3 text-right">Ação</th>
                   </tr>

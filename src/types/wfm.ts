@@ -245,6 +245,31 @@ export interface RoleGapSummary {
   deficitDays: number;
 }
 
+export type VacationStatusLevel = 'overdue' | 'due_soon' | 'available' | 'accruing';
+
+export interface EmployeeVacationSummary {
+  empIdx: number;
+  employeeId: string;
+  employeeName: string;
+  role: string;
+  admissionDate?: string;
+  salary: number;
+  completedCycles: number;
+  accruedMonths: number;
+  entitledDaysTotal: number;
+  scheduledDaysInScale: number;
+  remainingDays: number;
+  aquisitiveStartIso?: string;
+  aquisitiveEndIso?: string;
+  concessiveEndIso?: string;
+  daysUntilDoubleRisk?: number;
+  status: VacationStatusLevel;
+  statusLabel: string;
+  estimatedVacationPay30d: number;
+  estimatedOneThirdBonus: number;
+  estimatedAbono10d: number;
+}
+
 export interface BeforeAfterComparison {
   baselineModel: ScaleModelId;
   baselineLabel: string;

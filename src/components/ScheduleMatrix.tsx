@@ -70,7 +70,7 @@ export const ScheduleMatrix: React.FC<ScheduleMatrixProps> = ({
   const stage = LEGAL_STAGES[scale.legalStage];
   const model = SCALE_MODELS[scale.scaleModel] || SCALE_MODELS['5x2'];
   const calInfo = getScaleCalendarPeriod(scale);
-  const isExtraClosingTab = scale.activeWeek === 4;
+  const isExtraClosingTab = scale.activeWeek === 4 && calInfo.extraDaysCount > 0;
   const displayWeekIdx = Math.min(3, Math.max(0, scale.activeWeek));
 
   return (
@@ -306,7 +306,10 @@ export const ScheduleMatrix: React.FC<ScheduleMatrixProps> = ({
                         className="w-20 text-[11px] font-mono font-semibold text-slate-800 dark:text-slate-100 bg-slate-100 dark:bg-slate-800 rounded px-2 py-0.5 tabular-nums border border-transparent focus:border-slate-400 focus:outline-none"
                       />
                     </div>
-                    <div className="text-[10px] font-mono text-slate-500 dark:text-slate-400 mt-1 flex items-center gap-1.5">
+                    <div className="text-[10px] font-mono text-slate-500 dark:text-slate-400 mt-1 flex items-center gap-1.5 flex-wrap">
+                      {emp.employeeCode && (
+                        <span>{emp.employeeCode} ·</span>
+                      )}
                       <span>{cMeta.shortLabel}</span>
                       {emp.shiftMode === 'fixed' && emp.shiftStart && emp.shiftEnd && (
                         <span>

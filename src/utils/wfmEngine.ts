@@ -21,6 +21,7 @@ import type {
   Employee,
   EmployeeAbsence,
   EmployeeAuditRow,
+  EmployeeVacationSummary,
   HolidayItem,
   HourlyChartPoint,
   OperationDay,
@@ -30,6 +31,7 @@ import type {
   ScaleRecord,
   ShiftCell,
   ShiftSwapRecord,
+  VacationStatusLevel,
 } from '../types/wfm';
 
 export function timeToMinutes(hhmm: string): number {
@@ -163,6 +165,253 @@ export function getEmployeeAbsenceOnDate(
   );
 }
 
+function parseIsoDate(iso?: string): Date | null {
+  if (!iso || typeof iso !== 'string') return null;
+  const parts = iso.split('-').map((p) => parseInt(p, 10));
+  if (parts.length !== 3 || parts.some((n) => Number.isNaN(n))) return null;
+  const [y, m, d] = parts;
+  if (y < 1950 || m < 1 || m > 12 || d < 1 || d > 31) return null;
+  return new Date(y, m - 1, d);
+}
+
+function toIsoDate(dt: Date): string {
+  const y = dt.getFullYear();
+  const m = String(dt.getMonth() + 1).padStart(2, '0');
+  const d = String(dt.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+function addYearsSafe(dt: Date, years: number): Date {
+  const targetYear = dt.getFullYear() + years;
+  const targetMonth = dt.getMonth();
+  const lastDayOfMonth = new Date(targetYear, targetMonth + 1, 0).getDate();
+  return new Date(targetYear, targetMonth, Math.min(dt.getDate(), lastDayOfMonth));
+}
+
+function addMonthsSafe(dt: Date, months: number): Date {
+  const totalMonths = dt.getFullYear() * 12 + dt.getMonth() + months;
+  const targetYear = Math.floor(totalMonths / 12);
+  const targetMonth = ((totalMonths % 12) + 12) % 12;
+  const lastDayOfMonth = new Date(targetYear, targetMonth + 1, 0).getDate();
+  return new Date(targetYear, targetMonth, Math.min(dt.getDate(), lastDayOfMonth));
+}
+
+function addDaysSafe(dt: Date, days: number): Date {
+  return new Date(dt.getFullYear(), dt.getMonth(), dt.getDate() + days);
+}
+
+function diffDaysDates(a: Date, b: Date): number {
+  const utcA = Date.UTC(a.getFullYear(), a.getMonth(), a.getDate());
+  const utcB = Date.UTC(b.getFullYear(), b.getMonth(), b.getDate());
+  return Math.round((utcB - utcA) / 86400000);
+}
+
+export function calculateEmployeeVacationSummary(
+  scale: ScaleRecord,
+  emp: Employee,
+  empIdx: number
+): EmployeeVacationSummary {
+  const calInfo = getScaleCalendarPeriod(scale);
+  const refDate = new Date(calInfo.year, calInfo.month - 1, calInfo.daysInMonth);
+  const salary = Math.max(0, Number(emp.salary) || 0);
+  const estimatedOneThirdBonus = salary / 3;
+  const estimatedVacationPay30d = salary + estimatedOneThirdBonus;
+  const estimatedAbono10d = (salary / 30) * 10 * (4 / 3);
+
+  const scheduledDaysInScale = (scale.absences ?? [])
+    .filter((ab) => ab.employeeId === emp.id && ab.type === 'vacation')
+    .reduce((sum, ab) => {
+      const s = parseIsoDate(ab.startDate);
+      const e = parseIsoDate(ab.endDate);
+      if (!s || !e || e < s) return sum;
+      return sum + diffDaysDates(s, e) + 1;
+    }, 0);
+
+  const admDt = parseIsoDate(emp.admissionDate);
+  if (!admDt) {
+    return {
+      empIdx,
+      employeeId: emp.id,
+      employeeName: emp.name,
+      role: emp.role || 'Operacional',
+      admissionDate: emp.admissionDate,
+      salary,
+      completedCycles: 0,
+      accruedMonths: 0,
+      entitledDaysTotal: 0,
+      scheduledDaysInScale,
+      remainingDays: 0,
+      status: 'accruing',
+      statusLabel: 'Sem data de admissão',
+      estimatedVacationPay30d,
+      estimatedOneThirdBonus,
+      estimatedAbono10d,
+    };
+  }
+
+  if (admDt > refDate) {
+    return {
+      empIdx,
+      employeeId: emp.id,
+      employeeName: emp.name,
+      role: emp.role || 'Operacional',
+      admissionDate: emp.admissionDate,
+      salary,
+      completedCycles: 0,
+      accruedMonths: 0,
+      entitledDaysTotal: 0,
+      scheduledDaysInScale,
+      remainingDays: 0,
+      aquisitiveStartIso: toIsoDate(admDt),
+      aquisitiveEndIso: toIsoDate(addDaysSafe(addYearsSafe(admDt, 1), -1)),
+      concessiveEndIso: toIsoDate(addDaysSafe(addYearsSafe(admDt, 2), -1)),
+      status: 'accruing',
+      statusLabel: 'Admissão posterior à competência',
+      estimatedVacationPay30d,
+      estimatedOneThirdBonus,
+      estimatedAbono10d,
+    };
+  }
+
+  let completedCycles = refDate.getFullYear() - admDt.getFullYear();
+  if (
+    refDate.getMonth() < admDt.getMonth() ||
+    (refDate.getMonth() === admDt.getMonth() &&
+      refDate.getDate() < admDt.getDate())
+  ) {
+    completedCycles--;
+  }
+  completedCycles = Math.max(0, completedCycles);
+
+  const latestAnniversary = addYearsSafe(admDt, completedCycles);
+  let accruedMonths = 0;
+  for (let m = 1; m <= 12; m++) {
+    const nextMonthMark = addMonthsSafe(latestAnniversary, m);
+    if (nextMonthMark <= refDate) {
+      accruedMonths = m;
+    } else {
+      const prevMark = addMonthsSafe(latestAnniversary, m - 1);
+      const daysDiff = diffDaysDates(prevMark, refDate);
+      if (daysDiff >= 14) {
+        accruedMonths = Math.min(12, accruedMonths + 1);
+      }
+      break;
+    }
+  }
+
+  const coveredCycles = Math.floor(scheduledDaysInScale / 30);
+
+  if (completedCycles === 0) {
+    const aqEnd = addDaysSafe(addYearsSafe(admDt, 1), -1);
+    const concEnd = addDaysSafe(addYearsSafe(admDt, 2), -1);
+    const entitledDaysTotal = Math.min(30, Math.round(accruedMonths * 2.5 * 10) / 10);
+    const remainingDays = Math.max(
+      0,
+      Math.round((entitledDaysTotal - scheduledDaysInScale) * 10) / 10
+    );
+    return {
+      empIdx,
+      employeeId: emp.id,
+      employeeName: emp.name,
+      role: emp.role || 'Operacional',
+      admissionDate: emp.admissionDate,
+      salary,
+      completedCycles: 0,
+      accruedMonths,
+      entitledDaysTotal,
+      scheduledDaysInScale,
+      remainingDays,
+      aquisitiveStartIso: toIsoDate(admDt),
+      aquisitiveEndIso: toIsoDate(aqEnd),
+      concessiveEndIso: toIsoDate(concEnd),
+      daysUntilDoubleRisk: diffDaysDates(refDate, concEnd),
+      status: 'accruing',
+      statusLabel: `Em aquisição (${accruedMonths}/12 avos)`,
+      estimatedVacationPay30d,
+      estimatedOneThirdBonus,
+      estimatedAbono10d,
+    };
+  }
+
+  if (coveredCycles < completedCycles) {
+    const openCycleIdx = coveredCycles;
+    const aqStart = addYearsSafe(admDt, openCycleIdx);
+    const aqEnd = addDaysSafe(addYearsSafe(admDt, openCycleIdx + 1), -1);
+    const concEnd = addDaysSafe(addYearsSafe(admDt, openCycleIdx + 2), -1);
+    const daysUntilDoubleRisk = diffDaysDates(refDate, concEnd);
+    const partialUsed = scheduledDaysInScale % 30;
+    const remainingDays = Math.max(0, 30 - partialUsed);
+
+    let status: VacationStatusLevel = 'available';
+    let statusLabel = `30d disponíveis (${completedCycles - coveredCycles} ciclo${completedCycles - coveredCycles > 1 ? 's' : ''})`;
+    if (daysUntilDoubleRisk < 0) {
+      status = 'overdue';
+      statusLabel = `Vencida há ${Math.abs(daysUntilDoubleRisk)}d (Dobra Art. 137)`;
+    } else if (daysUntilDoubleRisk <= 60) {
+      status = 'due_soon';
+      statusLabel = `Concessivo vence em ${daysUntilDoubleRisk}d`;
+    }
+
+    return {
+      empIdx,
+      employeeId: emp.id,
+      employeeName: emp.name,
+      role: emp.role || 'Operacional',
+      admissionDate: emp.admissionDate,
+      salary,
+      completedCycles,
+      accruedMonths,
+      entitledDaysTotal: 30,
+      scheduledDaysInScale,
+      remainingDays,
+      aquisitiveStartIso: toIsoDate(aqStart),
+      aquisitiveEndIso: toIsoDate(aqEnd),
+      concessiveEndIso: toIsoDate(concEnd),
+      daysUntilDoubleRisk,
+      status,
+      statusLabel,
+      estimatedVacationPay30d,
+      estimatedOneThirdBonus,
+      estimatedAbono10d,
+    };
+  }
+
+  const aqStart = addYearsSafe(admDt, completedCycles);
+  const aqEnd = addDaysSafe(addYearsSafe(admDt, completedCycles + 1), -1);
+  const concEnd = addDaysSafe(addYearsSafe(admDt, completedCycles + 2), -1);
+
+  return {
+    empIdx,
+    employeeId: emp.id,
+    employeeName: emp.name,
+    role: emp.role || 'Operacional',
+    admissionDate: emp.admissionDate,
+    salary,
+    completedCycles,
+    accruedMonths,
+    entitledDaysTotal: 30,
+    scheduledDaysInScale,
+    remainingDays: 0,
+    aquisitiveStartIso: toIsoDate(aqStart),
+    aquisitiveEndIso: toIsoDate(aqEnd),
+    concessiveEndIso: toIsoDate(concEnd),
+    daysUntilDoubleRisk: diffDaysDates(refDate, concEnd),
+    status: 'available',
+    statusLabel: `Programada (${scheduledDaysInScale}d lançados)`,
+    estimatedVacationPay30d,
+    estimatedOneThirdBonus,
+    estimatedAbono10d,
+  };
+}
+
+export function calculateTeamVacations(
+  scale: ScaleRecord
+): EmployeeVacationSummary[] {
+  return scale.employees.map((emp, idx) =>
+    calculateEmployeeVacationSummary(scale, emp, idx)
+  );
+}
+
 function getMinMonthlyRestForDays(
   modelId: ScaleModelId,
   daysInMonth: number
@@ -212,9 +461,17 @@ export function generateFullCycleEmployees(scale: ScaleRecord): Employee[] {
     return updatedEmployees;
   }
 
-  // Precompute boolean work matrix [empIdx][absDay 0..27]
+  // Precompute boolean work matrix [empIdx][dayIdx 0..27] aligned with real calendar days 1..28
+  const daySlots28 = Array.from({ length: 28 }, (_, idx) =>
+    getCalendarSlotForDate(calInfo.year, calInfo.month, idx + 1)
+  );
+
   const workMatrix: boolean[][] = updatedEmployees.map((emp, empIdx) => {
     const flags = Array<boolean>(28).fill(false);
+    const prefDow =
+      emp.preferredRestDay && emp.preferredRestDay !== 'none'
+        ? DAYS.findIndex((d) => d.key === emp.preferredRestDay)
+        : -1;
 
     if (activeDayIndices.length === 7 || isContinuousPlant) {
       const staggerOffset =
@@ -224,40 +481,42 @@ export function generateFullCycleEmployees(scale: ScaleRecord): Employee[] {
           ? empIdx % cycleLen
           : empIdx * 2;
 
-      for (let absDay = 0; absDay < 28; absDay++) {
-        const dowIdx = absDay % 7;
-        const opDay = scale.operation[dowIdx];
+      for (let dayIdx = 0; dayIdx < 28; dayIdx++) {
+        const slot = daySlots28[dayIdx];
+        const opDay = scale.operation[slot.dowIdx];
         if (!opDay || !opDay.active) continue;
-        const phase = (absDay + staggerOffset) % cycleLen;
+        const phase = (dayIdx + staggerOffset) % cycleLen;
         if (phase < model.cycleWork) {
-          flags[absDay] = true;
+          flags[dayIdx] = true;
         }
       }
 
       // Apply preferred rest day if configured and compatible with open days
-      if (
-        !isContinuousPlant &&
-        emp.preferredRestDay &&
-        emp.preferredRestDay !== 'none'
-      ) {
-        const prefDow = DAYS.findIndex((d) => d.key === emp.preferredRestDay);
-        if (prefDow >= 0 && prefDow < 6) {
-          for (let weekIdx = 0; weekIdx < 4; weekIdx++) {
-            const prefAbs = weekIdx * 7 + prefDow;
-            if (flags[prefAbs]) {
-              flags[prefAbs] = false;
-              for (let d = 0; d < 6; d++) {
-                if (d !== prefDow && !flags[weekIdx * 7 + d]) {
-                  flags[weekIdx * 7 + d] = true;
-                  break;
-                }
+      if (!isContinuousPlant && prefDow >= 0 && prefDow < 6) {
+        for (let weekIdx = 0; weekIdx < 4; weekIdx++) {
+          const wStart = weekIdx * 7;
+          const prefIdx = daySlots28
+            .slice(wStart, wStart + 7)
+            .findIndex((s) => s.dowIdx === prefDow);
+          if (prefIdx >= 0 && flags[wStart + prefIdx]) {
+            flags[wStart + prefIdx] = false;
+            for (let d = 0; d < 7; d++) {
+              const candSlot = daySlots28[wStart + d];
+              if (
+                candSlot.dowIdx !== prefDow &&
+                candSlot.dowIdx < 6 &&
+                scale.operation[candSlot.dowIdx]?.active &&
+                !flags[wStart + d]
+              ) {
+                flags[wStart + d] = true;
+                break;
               }
             }
           }
         }
       }
 
-      // Sunday rotation
+      // Sunday rotation (preserving preferredRestDay)
       if (!isContinuousPlant && activeDayIndices.length === 7) {
         const sundayFreq = emp.art386
           ? 2
@@ -265,14 +524,21 @@ export function generateFullCycleEmployees(scale: ScaleRecord): Employee[] {
           ? 3
           : 4;
         for (let weekIdx = 0; weekIdx < 4; weekIdx++) {
-          const sunAbs = weekIdx * 7 + 6;
+          const wStart = weekIdx * 7;
+          const sunOffset = daySlots28
+            .slice(wStart, wStart + 7)
+            .findIndex((s) => s.dowIdx === 6);
           const mustRestSunday = (empIdx + weekIdx) % sundayFreq === 0;
-          if (mustRestSunday && flags[sunAbs]) {
-            flags[sunAbs] = false;
-            const weekStart = weekIdx * 7;
-            for (let d = 0; d < 6; d++) {
-              if (!flags[weekStart + d]) {
-                flags[weekStart + d] = true;
+          if (sunOffset >= 0 && mustRestSunday && flags[wStart + sunOffset]) {
+            flags[wStart + sunOffset] = false;
+            for (let d = 0; d < 7; d++) {
+              const candSlot = daySlots28[wStart + d];
+              if (
+                candSlot.dowIdx < 6 &&
+                candSlot.dowIdx !== prefDow &&
+                !flags[wStart + d]
+              ) {
+                flags[wStart + d] = true;
                 break;
               }
             }
@@ -280,19 +546,19 @@ export function generateFullCycleEmployees(scale: ScaleRecord): Employee[] {
         }
       }
     } else if (activeDayIndices.length <= model.cycleWork) {
-      for (let absDay = 0; absDay < 28; absDay++) {
-        const dowIdx = absDay % 7;
-        if (scale.operation[dowIdx]?.active) {
-          flags[absDay] = true;
+      for (let dayIdx = 0; dayIdx < 28; dayIdx++) {
+        const slot = daySlots28[dayIdx];
+        if (scale.operation[slot.dowIdx]?.active) {
+          flags[dayIdx] = true;
         }
       }
     } else {
       const openCount = activeDayIndices.length;
       const restAmongOpen = Math.max(0, openCount - model.cycleWork);
       for (let weekIdx = 0; weekIdx < 4; weekIdx++) {
+        const wStart = weekIdx * 7;
         const restPositions = new Set<number>();
-        if (emp.preferredRestDay && emp.preferredRestDay !== 'none') {
-          const prefDow = DAYS.findIndex((d) => d.key === emp.preferredRestDay);
+        if (prefDow >= 0) {
           const prefPos = activeDayIndices.indexOf(prefDow);
           if (prefPos >= 0) restPositions.add(prefPos);
         }
@@ -301,21 +567,24 @@ export function generateFullCycleEmployees(scale: ScaleRecord): Employee[] {
           restPositions.add((empIdx + weekIdx + rOffset * 2) % openCount);
           rOffset++;
         }
-        activeDayIndices.forEach((dowIdx, pos) => {
-          if (!restPositions.has(pos)) {
-            flags[weekIdx * 7 + dowIdx] = true;
+        for (let d = 0; d < 7; d++) {
+          const slot = daySlots28[wStart + d];
+          const pos = activeDayIndices.indexOf(slot.dowIdx);
+          if (pos >= 0 && !restPositions.has(pos)) {
+            flags[wStart + d] = true;
           }
-        });
+        }
       }
     }
 
     return flags;
   });
 
-  for (let absDay = 0; absDay < 28; absDay++) {
-    const weekIdx = Math.floor(absDay / 7);
-    const dowIdx = absDay % 7;
-    const dayKey = DAYS[dowIdx].key;
+  for (let dayIdx = 0; dayIdx < 28; dayIdx++) {
+    const slot = daySlots28[dayIdx];
+    const weekIdx = slot.weekIdx;
+    const dowIdx = slot.dowIdx;
+    const dayKey = slot.dayKey;
     const opDay = scale.operation[dowIdx];
 
     if (!opDay || !opDay.active) continue;
@@ -328,7 +597,7 @@ export function generateFullCycleEmployees(scale: ScaleRecord): Employee[] {
     let assignedAutoToday = 0;
 
     updatedEmployees.forEach((emp, empIdx) => {
-      if (!workMatrix[empIdx][absDay]) return;
+      if (!workMatrix[empIdx][dayIdx]) return;
 
       const cMeta = CONTRACT_TYPE_META[emp.contractType || 'clt'];
       const empDesiredMins = Math.min(baseDesiredWorkedMins, cMeta.maxDailyMins);
@@ -370,11 +639,9 @@ export function generateFullCycleEmployees(scale: ScaleRecord): Employee[] {
         }
       }
 
-      if (absDay > 0) {
-        const prevAbs = absDay - 1;
-        const prevWeek = Math.floor(prevAbs / 7);
-        const prevDow = prevAbs % 7;
-        const prevCell = emp.weeks[prevWeek]?.[DAYS[prevDow].key];
+      if (dayIdx > 0) {
+        const prevSlot = daySlots28[dayIdx - 1];
+        const prevCell = emp.weeks[prevSlot.weekIdx]?.[prevSlot.dayKey];
         if (prevCell && prevCell.working) {
           const pStart = timeToMinutes(prevCell.start);
           let pEnd = timeToMinutes(prevCell.end);
@@ -402,7 +669,7 @@ export function generateFullCycleEmployees(scale: ScaleRecord): Employee[] {
     });
   }
 
-  // Generate Days 29, 30, 31 (Fechamento Mês Real) preserving minMonthlyRest
+  // Generate Days 29, 30, 31 (Fechamento Mês Real) preserving minMonthlyRest & 11h interjornada
   const minRestMonth = getMinMonthlyRestForDays(
     model.id,
     calInfo.daysInMonth
@@ -432,70 +699,101 @@ export function generateFullCycleEmployees(scale: ScaleRecord): Employee[] {
       Math.min(extraCount, minRestMonth - restIn28)
     );
 
-    const extraCells: [ShiftCell, ShiftCell, ShiftCell] = [0, 1, 2].map(
-      (offset) => {
-        if (offset >= extraCount) {
-          return { working: false, start: '08:00', end: '17:24' };
-        }
-        const dayNum = 29 + offset;
-        const slot = getCalendarSlotForDate(calInfo.year, calInfo.month, dayNum);
-        const opDay = scale.operation[slot.dowIdx];
-        const openM = timeToMinutes(opDay?.open || '08:00');
-        let closeM = timeToMinutes(opDay?.close || '20:00');
-        if (closeM <= openM) closeM += 1440;
+    const extraCells: [ShiftCell, ShiftCell, ShiftCell] = [
+      { working: false, start: '08:00', end: '17:24' },
+      { working: false, start: '08:00', end: '17:24' },
+      { working: false, start: '08:00', end: '17:24' },
+    ];
 
-        let defaultStart =
-          emp.shiftMode === 'fixed' && emp.shiftStart
-            ? emp.shiftStart
-            : minutesToTime(openM);
-        let defaultEnd =
-          emp.shiftMode === 'fixed' && emp.shiftEnd
-            ? emp.shiftEnd
-            : minutesToTime(
-                opDay && closeM - openM > extraPresence && empIdx % 2 === 1
-                  ? Math.max(openM, closeM - extraPresence) + extraPresence
-                  : openM + extraPresence
-              );
+    for (let offset = 0; offset < extraCount; offset++) {
+      const dayNum = 29 + offset;
+      const slot = getCalendarSlotForDate(calInfo.year, calInfo.month, dayNum);
+      const opDay = scale.operation[slot.dowIdx];
+      const openM = timeToMinutes(opDay?.open || '08:00');
+      let closeM = timeToMinutes(opDay?.close || '20:00');
+      if (closeM <= openM) closeM += 1440;
+      const opSpan = closeM - openM;
 
-        if (
-          (emp.restrictNightShift || !cMeta.allowNightShift) &&
-          emp.shiftMode !== 'fixed' &&
-          timeToMinutes(defaultEnd) > 22 * 60
-        ) {
-          const cappedEnd = Math.min(22 * 60, closeM);
-          defaultEnd = minutesToTime(cappedEnd);
-          defaultStart = minutesToTime(Math.max(openM, cappedEnd - extraPresence));
-        }
+      let sMin =
+        emp.shiftMode === 'fixed' && emp.shiftStart
+          ? timeToMinutes(emp.shiftStart)
+          : openM;
+      let eMin =
+        emp.shiftMode === 'fixed' && emp.shiftEnd
+          ? timeToMinutes(emp.shiftEnd)
+          : opDay && opSpan > extraPresence && empIdx % 2 === 1
+          ? Math.max(openM, closeM - extraPresence) + extraPresence
+          : openM + extraPresence;
+      if (eMin <= sMin) eMin += 1440;
 
-        if (!opDay || !opDay.active) {
-          return { working: false, start: defaultStart, end: defaultEnd };
-        }
-
-        let worksToday = true;
-        if (isContinuousPlant) {
-          const stagger = empIdx % cycleLen;
-          worksToday = (28 + offset + stagger) % cycleLen < model.cycleWork;
-        } else if (neededExtraRest >= extraCount) {
-          worksToday = false;
-        } else if (neededExtraRest > 0) {
-          // Distribute needed extra rest days across extra slots
-          const restOffsets = new Set<number>();
-          for (let r = 0; r < neededExtraRest; r++) {
-            restOffsets.add((empIdx + r) % extraCount);
-          }
-          worksToday = !restOffsets.has(offset);
-        } else if (activeDayIndices.length === 7) {
-          const stagger = empIdx * 2;
-          worksToday = (28 + offset + stagger) % cycleLen < model.cycleWork;
-        }
-
-        return {
-          working: worksToday,
-          start: defaultStart,
-          end: defaultEnd,
-        };
+      if (
+        (emp.restrictNightShift || !cMeta.allowNightShift) &&
+        emp.shiftMode !== 'fixed' &&
+        eMin > 22 * 60
+      ) {
+        const cappedEnd = Math.min(22 * 60, closeM);
+        eMin = cappedEnd;
+        sMin = Math.max(openM, cappedEnd - extraPresence);
       }
-    ) as [ShiftCell, ShiftCell, ShiftCell];
+
+      // Interjornada check vs previous real calendar day (Day 28, 29 or 30)
+      if (emp.shiftMode !== 'fixed') {
+        const prevCell =
+          offset === 0
+            ? (() => {
+                const slot28 = daySlots28[27];
+                return emp.weeks[slot28.weekIdx]?.[slot28.dayKey];
+              })()
+            : extraCells[offset - 1];
+        if (prevCell?.working) {
+          const pStart = timeToMinutes(prevCell.start);
+          let pEnd = timeToMinutes(prevCell.end);
+          if (pEnd <= pStart) pEnd += 1440;
+          const earliestNextStart = pEnd + 660 - 1440;
+          if (sMin < earliestNextStart) {
+            const adj = Math.min(
+              closeM - Math.min(extraPresence, opSpan),
+              earliestNextStart
+            );
+            if (adj > sMin) {
+              sMin = adj;
+              eMin = sMin + extraPresence;
+            }
+          }
+        }
+      }
+
+      const defaultStart = minutesToTime(sMin);
+      const defaultEnd = minutesToTime(eMin);
+
+      if (!opDay || !opDay.active) {
+        extraCells[offset] = { working: false, start: defaultStart, end: defaultEnd };
+        continue;
+      }
+
+      let worksToday = true;
+      if (isContinuousPlant) {
+        const stagger = empIdx % cycleLen;
+        worksToday = (28 + offset + stagger) % cycleLen < model.cycleWork;
+      } else if (neededExtraRest >= extraCount) {
+        worksToday = false;
+      } else if (neededExtraRest > 0) {
+        const restOffsets = new Set<number>();
+        for (let r = 0; r < neededExtraRest; r++) {
+          restOffsets.add((empIdx + r) % extraCount);
+        }
+        worksToday = !restOffsets.has(offset);
+      } else if (activeDayIndices.length === 7) {
+        const stagger = empIdx * 2;
+        worksToday = (28 + offset + stagger) % cycleLen < model.cycleWork;
+      }
+
+      extraCells[offset] = {
+        working: worksToday,
+        start: defaultStart,
+        end: defaultEnd,
+      };
+    }
 
     emp.monthExtraDays = extraCells;
   });
@@ -768,38 +1066,6 @@ export function calculateScaleMetrics(scale: ScaleRecord): ScaleCalculationResul
               roleDayCounts[empRoleKey][dIdx]++;
             }
           }
-
-          const nextDIdx = (dIdx + 1) % 7;
-          const nextW = nextDIdx === 0 ? w + 1 : w;
-          if (nextW < 4) {
-            const nextCell = emp.weeks[nextW]?.[DAYS[nextDIdx].key];
-            const nextSlot = getSlotForWeekAndDay(
-              calInfo.year,
-              calInfo.month,
-              nextW,
-              DAYS[nextDIdx].key
-            );
-            const nextAbsence = getEmployeeAbsenceOnDate(
-              scale,
-              emp.id,
-              nextSlot.dateIso
-            );
-            if (nextCell && nextCell.working && !nextAbsence) {
-              const endCurr = timeToMinutes(cell.end);
-              const startCurr = timeToMinutes(cell.start);
-              const endAbs = endCurr <= startCurr ? endCurr + 1440 : endCurr;
-              const startNextAbs = timeToMinutes(nextCell.start) + 1440;
-              const restMins = startNextAbs - endAbs;
-              if (restMins < 660) {
-                alerts.push({
-                  id: `inter-${emp.id}-${w}-${d.key}`,
-                  severity: 'error',
-                  title: `${emp.name} (Sem. ${w + 1})`,
-                  detail: `Interjornada de ${formatDuration(restMins)} entre ${d.short} e ${DAYS[nextDIdx].short} (mínimo CLT Art. 66: 11h00).`,
-                });
-              }
-            }
-          }
         }
       });
 
@@ -901,6 +1167,37 @@ export function calculateScaleMetrics(scale: ScaleRecord): ScaleCalculationResul
     const workedDaysInMonth = workedDaysIn28 + workedExtraDays;
     totalWorkedDaysInMonthAll += workedDaysInMonth;
 
+    // Interjornada (Art. 66 CLT: min 11h) across real calendar days 1..daysInMonth
+    for (let dayNum = 1; dayNum < calInfo.daysInMonth; dayNum++) {
+      const slotA = getCalendarSlotForDate(calInfo.year, calInfo.month, dayNum);
+      const slotB = getCalendarSlotForDate(calInfo.year, calInfo.month, dayNum + 1);
+      const cellA =
+        dayNum <= 28
+          ? emp.weeks[slotA.weekIdx]?.[slotA.dayKey]
+          : extraDays[slotA.extraIdx ?? 0];
+      const cellB =
+        dayNum + 1 <= 28
+          ? emp.weeks[slotB.weekIdx]?.[slotB.dayKey]
+          : extraDays[slotB.extraIdx ?? 0];
+      if (!cellA?.working || !cellB?.working) continue;
+      if (getEmployeeAbsenceOnDate(scale, emp.id, slotA.dateIso)) continue;
+      if (getEmployeeAbsenceOnDate(scale, emp.id, slotB.dateIso)) continue;
+
+      const startCurr = timeToMinutes(cellA.start);
+      const endCurr = timeToMinutes(cellA.end);
+      const endAbs = endCurr <= startCurr ? endCurr + 1440 : endCurr;
+      const startNextAbs = timeToMinutes(cellB.start) + 1440;
+      const restMins = startNextAbs - endAbs;
+      if (restMins < 660) {
+        alerts.push({
+          id: `inter-${emp.id}-${dayNum}`,
+          severity: 'error',
+          title: `${emp.name} (${slotA.dateBr} → ${slotB.dateBr})`,
+          detail: `Interjornada de ${formatDuration(restMins)} entre ${DAYS[slotA.dowIdx].short} (${slotA.dateBr}) e ${DAYS[slotB.dowIdx].short} (${slotB.dateBr}) — mínimo CLT Art. 66: 11h00.`,
+        });
+      }
+    }
+
     // Rest days in month = total calendar days - (worked days + absent days, or rest days unscheduled)
     const scheduledWorkedDays = workedDaysInMonth;
     const monthlyRestDays = Math.max(
@@ -982,6 +1279,26 @@ export function calculateScaleMetrics(scale: ScaleRecord): ScaleCalculationResul
       detail: `${Array.from(compOffHolidaysSet).join(', ')}: equipe escalada sem adicional 100% exige concessão de folga compensatória equivalente.`,
     });
   }
+
+  // CLT Vacation Concessive Risk Check (Art. 134 / 137 CLT)
+  scale.employees.forEach((emp, empIdx) => {
+    const vac = calculateEmployeeVacationSummary(scale, emp, empIdx);
+    if (vac.status === 'overdue') {
+      alerts.push({
+        id: `vacation-overdue-${emp.id}`,
+        severity: 'error',
+        title: `Férias Vencidas — ${emp.name} (Art. 137 CLT)`,
+        detail: `${vac.statusLabel}. Concessivo encerrou em ${vac.concessiveEndIso?.split('-').reverse().join('/')}.`,
+      });
+    } else if (vac.status === 'due_soon') {
+      alerts.push({
+        id: `vacation-soon-${emp.id}`,
+        severity: 'warning',
+        title: `Prazo Concessivo de Férias — ${emp.name}`,
+        detail: `${vac.statusLabel}. Programe as férias antes de ${vac.concessiveEndIso?.split('-').reverse().join('/')}.`,
+      });
+    }
+  });
 
   // Role Requirements evaluation on active open days
   const roleGaps: RoleGapSummary[] = roleReqs.map((req) => {
@@ -1208,44 +1525,71 @@ export interface ShiftSwapValidationResult {
   summary: string;
 }
 
+function getEmployeeCellOnCalendarDay(
+  emp: Employee,
+  year: number,
+  month: number,
+  dayOfMonth: number
+): ShiftCell | undefined {
+  const slot = getCalendarSlotForDate(year, month, dayOfMonth);
+  if (dayOfMonth <= 28) {
+    return emp.weeks[slot.weekIdx]?.[slot.dayKey];
+  }
+  return (emp.monthExtraDays ?? createEmptyMonthExtraDays())[
+    slot.extraIdx ?? 0
+  ];
+}
+
 function checkInterjornadaAfterSwap(
+  scale: ScaleRecord,
   emp: Employee,
   weekIdx: number,
-  dayIdx: number,
+  dayKey: DayKey,
   newCell: ShiftCell
 ): string | null {
   if (!newCell.working) return null;
+  const calInfo = getScaleCalendarPeriod(scale);
+  const currSlot = getSlotForWeekAndDay(calInfo.year, calInfo.month, weekIdx, dayKey);
+  const dNum = currSlot.dayOfMonth;
 
-  // Check gap from previous day
-  const prevDIdx = (dayIdx + 6) % 7;
-  const prevW = dayIdx === 0 ? weekIdx - 1 : weekIdx;
-  if (prevW >= 0) {
-    const prevCell = emp.weeks[prevW]?.[DAYS[prevDIdx].key];
-    if (prevCell?.working) {
+  if (dNum > 1) {
+    const prevSlot = getCalendarSlotForDate(calInfo.year, calInfo.month, dNum - 1);
+    const prevCell = getEmployeeCellOnCalendarDay(
+      emp,
+      calInfo.year,
+      calInfo.month,
+      dNum - 1
+    );
+    const prevAbsent = getEmployeeAbsenceOnDate(scale, emp.id, prevSlot.dateIso);
+    if (prevCell?.working && !prevAbsent) {
       const pStart = timeToMinutes(prevCell.start);
       let pEnd = timeToMinutes(prevCell.end);
       if (pEnd <= pStart) pEnd += 1440;
       const currStartAbs = timeToMinutes(newCell.start) + 1440;
       const gap = currStartAbs - pEnd;
       if (gap < 660) {
-        return `${emp.name}: interjornada de ${formatDuration(gap)} após ${DAYS[prevDIdx].short} (mínimo CLT 11h00).`;
+        return `${emp.name}: interjornada de ${formatDuration(gap)} após ${DAYS[prevSlot.dowIdx].short} ${prevSlot.dateBr} (mínimo CLT 11h00).`;
       }
     }
   }
 
-  // Check gap to next day
-  const nextDIdx = (dayIdx + 1) % 7;
-  const nextW = dayIdx === 6 ? weekIdx + 1 : weekIdx;
-  if (nextW < 4) {
-    const nextCell = emp.weeks[nextW]?.[DAYS[nextDIdx].key];
-    if (nextCell?.working) {
+  if (dNum < calInfo.daysInMonth) {
+    const nextSlot = getCalendarSlotForDate(calInfo.year, calInfo.month, dNum + 1);
+    const nextCell = getEmployeeCellOnCalendarDay(
+      emp,
+      calInfo.year,
+      calInfo.month,
+      dNum + 1
+    );
+    const nextAbsent = getEmployeeAbsenceOnDate(scale, emp.id, nextSlot.dateIso);
+    if (nextCell?.working && !nextAbsent) {
       const cStart = timeToMinutes(newCell.start);
       let cEnd = timeToMinutes(newCell.end);
       if (cEnd <= cStart) cEnd += 1440;
       const nextStartAbs = timeToMinutes(nextCell.start) + 1440;
       const gap = nextStartAbs - cEnd;
       if (gap < 660) {
-        return `${emp.name}: interjornada de ${formatDuration(gap)} antes de ${DAYS[nextDIdx].short} (mínimo CLT 11h00).`;
+        return `${emp.name}: interjornada de ${formatDuration(gap)} antes de ${DAYS[nextSlot.dowIdx].short} ${nextSlot.dateBr} (mínimo CLT 11h00).`;
       }
     }
   }
@@ -1345,7 +1689,7 @@ export function validateShiftSwap(
           `${emp.name}: possui restrição a horário noturno (22h–05h).`
         );
       }
-      const gapErr = checkInterjornadaAfterSwap(emp, weekIdx, dayIdx, incoming);
+      const gapErr = checkInterjornadaAfterSwap(scale, emp, weekIdx, dayKey, incoming);
       if (gapErr) errors.push(gapErr);
 
       // Simulate weekly hours & days after swap
@@ -1449,6 +1793,7 @@ export function buildCsvExport(scale: ScaleRecord): string {
     'Competencia',
     'Modelo Escala',
     'Matricula',
+    'Admissao',
     'Colaborador',
     'Cargo',
     'Contrato',
@@ -1496,6 +1841,7 @@ export function buildCsvExport(scale: ScaleRecord): string {
         `"${calInfo.monthLabel}"`,
         `"${model.id}"`,
         `"${emp.employeeCode || '-'}"`,
+        `"${emp.admissionDate || '-'}"`,
         `"${String(emp.name || '').replace(/"/g, '""')}"`,
         `"${String(emp.role || '').replace(/"/g, '""')}"`,
         `"${cMeta.shortLabel}"`,
@@ -1521,7 +1867,9 @@ export function buildCsvExport(scale: ScaleRecord): string {
       const abs = getEmployeeAbsenceOnDate(scale, emp.id, slot.dateIso);
       if (abs) return ABSENCE_TYPE_META[abs.type].shortLabel;
       const cell = extra[offset];
-      return cell?.working ? `${cell.start} as ${cell.end}` : 'FOLGA';
+      if (!cell?.working) return 'FOLGA';
+      const hol = calInfo.holidayMap.get(slot.dateIso);
+      return hol ? `${cell.start} as ${cell.end} (FERIADO)` : `${cell.start} as ${cell.end}`;
     });
 
     const cMeta = CONTRACT_TYPE_META[emp.contractType || 'clt'];
@@ -1531,6 +1879,7 @@ export function buildCsvExport(scale: ScaleRecord): string {
         `"${calInfo.monthLabel}"`,
         `"${model.id}"`,
         `"${emp.employeeCode || '-'}"`,
+        `"${emp.admissionDate || '-'}"`,
         `"${String(emp.name || '').replace(/"/g, '""')}"`,
         `"${String(emp.role || '').replace(/"/g, '""')}"`,
         `"${cMeta.shortLabel}"`,

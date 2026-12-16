@@ -466,7 +466,8 @@ export function exportScaleToPdf(
 
     const extraHeadCols = Array.from({ length: calInfo.extraDaysCount }, (_, idx) => {
       const slot = getCalendarSlotForDate(calInfo.year, calInfo.month, 29 + idx);
-      return `Dia ${29 + idx} (${slot.dateBr})`;
+      const hol = calInfo.holidayMap.get(slot.dateIso);
+      return `Dia ${29 + idx} (${slot.dateBr})${hol ? '\n★ FERIADO' : ''}`;
     });
 
     const extraBody = scale.employees.map((emp, empIdx) => {

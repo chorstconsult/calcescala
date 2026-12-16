@@ -21,7 +21,10 @@ import { ScheduleMatrix } from './components/ScheduleMatrix';
 import { SidebarNav } from './components/SidebarNav';
 import { TeamRosterView } from './components/TeamRosterView';
 import { WorkspaceToolbar } from './components/WorkspaceToolbar';
-import { getBrazilianNationalHolidays } from './constants/brazilHolidays';
+import {
+  getBrazilianNationalHolidays,
+  getDaysInMonth,
+} from './constants/brazilHolidays';
 import {
   DAYS,
   LEGAL_STAGES,
@@ -483,6 +486,7 @@ export default function App() {
       count: number;
       art386: boolean;
       employeeCode?: string;
+      admissionDate?: string;
       contractType?: ContractType;
       preferredRestDay?: DayKey | 'none';
       restrictNightShift?: boolean;
@@ -510,6 +514,7 @@ export default function App() {
             salary: Math.max(0, Number(params.salary) || prev.defaultSalary),
             art386: params.art386,
             employeeCode: code,
+            admissionDate: params.admissionDate || '2025-03-01',
             contractType: params.contractType || 'clt',
             preferredRestDay: params.preferredRestDay || 'none',
             restrictNightShift: Boolean(params.restrictNightShift),
@@ -616,6 +621,11 @@ export default function App() {
             role: grp.role || 'Operacional',
             salary: Math.max(0, Number(grp.salary) || activeScale.defaultSalary),
             art386: grp.art386,
+            employeeCode: `MAT-${String(counter).padStart(3, '0')}`,
+            admissionDate: '2025-03-01',
+            contractType: 'clt',
+            preferredRestDay: 'none',
+            restrictNightShift: false,
             shiftMode: 'fixed',
             shiftStart: grp.start,
             shiftEnd: grp.end,
@@ -626,6 +636,7 @@ export default function App() {
               createEmptyWeek(),
               createEmptyWeek(),
             ],
+            monthExtraDays: createEmptyMonthExtraDays(),
           });
         }
       });
@@ -710,6 +721,7 @@ export default function App() {
         | 'salary'
         | 'art386'
         | 'employeeCode'
+        | 'admissionDate'
         | 'contractType'
         | 'preferredRestDay'
         | 'restrictNightShift',
@@ -717,9 +729,17 @@ export default function App() {
     ) => {
       updateActiveScale((prev) => ({
         ...prev,
-        employees: prev.employees.map((emp, idx) =>
-          idx === empIdx ? { ...emp, [field]: value } : emp
-        ),
+        employees: prev.employees.map((emp, idx) => {
+          if (idx !== empIdx) return emp;
+          const updated: Employee = { ...emp, [field]: value };
+          if (
+            field === 'contractType' &&
+            (value === 'intern' || value === 'apprentice')
+          ) {
+            updated.restrictNightShift = true;
+          }
+          return updated;
+        }),
       }));
     },
     [updateActiveScale]
@@ -890,14 +910,23 @@ export default function App() {
     (year: number, month: number) => {
       updateActiveScale((prev) => {
         const yearChanged = (prev.calendarYear ?? 2026) !== year;
+        const regionalHolidays = (prev.holidays ?? []).filter(
+          (h) => h.scope === 'regional'
+        );
         const nextHolidays =
           yearChanged || !prev.holidays?.length
-            ? getBrazilianNationalHolidays(year)
+            ? [...getBrazilianNationalHolidays(year), ...regionalHolidays].sort(
+                (a, b) => a.date.localeCompare(b.date)
+              )
             : prev.holidays;
+        const daysInNextMonth = getDaysInMonth(year, month);
+        const nextActiveWeek =
+          daysInNextMonth <= 28 && prev.activeWeek > 3 ? 0 : prev.activeWeek;
         const nextScale: ScaleRecord = {
           ...prev,
           calendarYear: year,
           calendarMonth: month,
+          activeWeek: nextActiveWeek,
           holidays: nextHolidays,
         };
         return {
@@ -912,11 +941,22 @@ export default function App() {
 
   const handleResetNationalHolidays = useCallback(
     (year: number) => {
-      updateActiveScale((prev) => ({
-        ...prev,
-        holidays: getBrazilianNationalHolidays(year),
-      }));
-      showToast(`Feriados nacionais de ${year} carregados!`, 'success');
+      updateActiveScale((prev) => {
+        const regionalHolidays = (prev.holidays ?? []).filter(
+          (h) => h.scope === 'regional'
+        );
+        return {
+          ...prev,
+          holidays: [
+            ...getBrazilianNationalHolidays(year),
+            ...regionalHolidays,
+          ].sort((a, b) => a.date.localeCompare(b.date)),
+        };
+      });
+      showToast(
+        `Feriados nacionais de ${year} carregados (feriados locais mantidos)!`,
+        'success'
+      );
     },
     [updateActiveScale, showToast]
   );
@@ -1114,11 +1154,18 @@ export default function App() {
   );
 
   const handleSaveMetadata = useCallback(
-    async (companyName: string, name: string, unit: string, notes: string) => {
+    async (
+      companyName: string,
+      companyCnpj: string,
+      name: string,
+      unit: string,
+      notes: string
+    ) => {
       if (!activeScale) return;
       const updated: ScaleRecord = {
         ...activeScale,
         companyName,
+        companyCnpj,
         scaleName: name,
         scaleUnit: unit,
         scaleNotes: notes,
@@ -1688,6 +1735,9 @@ export default function App() {
             onDeleteHoliday={handleDeleteHoliday}
             onAddAbsence={handleAddAbsence}
             onDeleteAbsence={handleDeleteAbsence}
+            onUpdateEmployeeAdmission={(empIdx, admissionDate) =>
+              handleUpdateEmployeeField(empIdx, 'admissionDate', admissionDate)
+            }
             onAddRoleRequirement={handleAddRoleRequirement}
             onDeleteRoleRequirement={handleDeleteRoleRequirement}
             onExecuteShiftSwap={handleExecuteShiftSwap}

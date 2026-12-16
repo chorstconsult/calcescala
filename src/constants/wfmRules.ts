@@ -360,6 +360,7 @@ export function createEmployeeObject(
     salary,
     art386: false,
     employeeCode: `MAT-${String(index + 1).padStart(3, '0')}`,
+    admissionDate: '2025-03-01',
     contractType: 'clt',
     preferredRestDay: 'none',
     restrictNightShift: false,

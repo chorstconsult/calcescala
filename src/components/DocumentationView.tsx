@@ -295,9 +295,10 @@ export const DocumentationView: React.FC<DocumentationViewProps> = ({
               <span>Regras de Cada Escala &amp; Auditoria Trabalhista</span>
             </h1>
             <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
-              Consulte as regras de ciclo semanal, fechamento mensal de 30 dias (incluindo as 9
-              folgas mensais da 5x2), divisores salariais, exigência de acordo coletivo (ACT/CCT)
-              e critérios automáticos de auditoria aplicados pelo simulador.
+              Consulte as regras de ciclo semanal, fechamento do calendário real
+              (28 a 31 dias, incluindo as 9 folgas mensais da 5x2), feriados,
+              divisores salariais, exigência de acordo coletivo (ACT/CCT) e
+              critérios automáticos de auditoria aplicados pelo simulador.
             </p>
           </div>
 
@@ -667,23 +668,25 @@ export const DocumentationView: React.FC<DocumentationViewProps> = ({
         <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-5 space-y-3">
           <div className="flex items-center gap-2 text-sm font-bold text-slate-900 dark:text-white">
             <ShieldCheck className="w-4 h-4 text-blue-600 dark:text-blue-400" />
-            <span>Fechamento de 30 Dias vs. Grade de 4 Semanas</span>
+            <span>Fechamento do Mês Real (28–31d) vs. Grade de 4 Semanas</span>
           </div>
           <div className="space-y-2.5 text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
             <p>
               As escalas semanais fecham ciclos exatos de 4 semanas (<span className="font-mono">28 dias</span>).
-              Para refletir o mês comercial de <span className="font-mono font-semibold">30 dias</span>, a
-              Grade Mensal inclui a aba <strong>Dias 29–30 (Mês 30d)</strong>.
+              Para refletir cada mês civil real (<span className="font-mono font-semibold">28 a 31 dias</span>), a
+              Grade Mensal exibe automaticamente a aba de fechamento{' '}
+              <strong>Dias 29–30</strong> ou <strong>Dias 29–31</strong> quando aplicável.
             </p>
             <p>
-              Na escala <strong>5x2</strong>, 4 semanas entregam 8 folgas; nos Dias 29 e 30 o motor alterna{' '}
-              <span className="font-mono font-semibold">1 folga adicional</span> por colaborador, fechando
-              exatamente <span className="font-mono font-semibold">9 folgas no mês</span> sem descobrir a operação.
+              Na escala <strong>5x2</strong>, 4 semanas entregam 8 folgas; nos Dias 29–31 o motor alterna{' '}
+              <span className="font-mono font-semibold">folgas adicionais proporcionais</span> por colaborador,
+              fechando <span className="font-mono font-semibold">9 folgas em 30 dias</span> (e 10 em 31 dias)
+              sem descobrir a operação e respeitando feriados e ausências.
             </p>
             <p className="flex items-center gap-1.5 text-slate-500 dark:text-slate-400 pt-1">
               <FileText className="w-3.5 h-3.5 shrink-0" />
               <span>
-                Os totais de folgas (30d) e os Dias 29–30 também são exportados no CSV e no relatório PDF.
+                Os totais de folgas no mês real e os Dias 29–31 também são exportados no CSV e nos PDFs (geral e individual).
               </span>
             </p>
           </div>

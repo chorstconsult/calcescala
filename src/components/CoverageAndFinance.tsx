@@ -177,7 +177,7 @@ export const CoverageAndFinance: React.FC<CoverageAndFinanceProps> = ({
               </span>
             </div>
             <span className="font-mono font-semibold text-slate-700 dark:text-slate-300 tabular-nums">
-              {dayObj.short} (Sem. {scale.activeWeek + 1}): Pico {calc.peakStaff}{' '}
+              {dayObj.short} (Sem. {Math.min(3, Math.max(0, scale.activeWeek)) + 1}): Pico {calc.peakStaff}{' '}
               · {calc.deficitHoursCount}h déficit
             </span>
           </div>

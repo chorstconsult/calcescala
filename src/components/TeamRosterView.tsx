@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Building2,
   Clock,
@@ -40,6 +40,7 @@ interface TeamRosterViewProps {
     count: number;
     art386: boolean;
     employeeCode?: string;
+    admissionDate?: string;
     contractType?: ContractType;
     preferredRestDay?: DayKey | 'none';
     restrictNightShift?: boolean;
@@ -52,6 +53,7 @@ interface TeamRosterViewProps {
       | 'salary'
       | 'art386'
       | 'employeeCode'
+      | 'admissionDate'
       | 'contractType'
       | 'preferredRestDay'
       | 'restrictNightShift',
@@ -102,6 +104,7 @@ export const TeamRosterView: React.FC<TeamRosterViewProps> = ({
 
   const [name, setName] = useState('');
   const [employeeCode, setEmployeeCode] = useState('');
+  const [admissionDate, setAdmissionDate] = useState('2025-03-01');
   const [role, setRole] = useState('Operacional');
   const [contractType, setContractType] = useState<ContractType>('clt');
   const [preferredRestDay, setPreferredRestDay] = useState<DayKey | 'none'>('none');
@@ -117,6 +120,20 @@ export const TeamRosterView: React.FC<TeamRosterViewProps> = ({
   const [bulkStart, setBulkStart] = useState('08:00');
   const [bulkEnd, setBulkEnd] = useState(defaultEnd);
   const [searchQuery, setSearchQuery] = useState('');
+
+  useEffect(() => {
+    setSalaryStr(String(scale.defaultSalary || 2200));
+  }, [scale.id, scale.defaultSalary]);
+
+  useEffect(() => {
+    setBulkEnd(defaultEnd);
+    setEnd(
+      (contractType === 'intern' || contractType === 'apprentice') &&
+        start === '08:00'
+        ? '14:15'
+        : defaultEnd
+    );
+  }, [scale.id, defaultEnd, contractType, start]);
 
   const previewDuration = useMemo(
     () =>
@@ -183,6 +200,7 @@ export const TeamRosterView: React.FC<TeamRosterViewProps> = ({
       count: qty,
       art386,
       employeeCode: employeeCode.trim() || undefined,
+      admissionDate: admissionDate || undefined,
       contractType,
       preferredRestDay,
       restrictNightShift,
@@ -411,7 +429,20 @@ export const TeamRosterView: React.FC<TeamRosterViewProps> = ({
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3 items-center pt-1">
-            <div className="lg:col-span-4">
+            <div className="lg:col-span-2">
+              <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                Data de Admissão
+              </label>
+              <input
+                type="date"
+                value={admissionDate}
+                onChange={(e) => setAdmissionDate(e.target.value)}
+                title="Base para cálculo de férias CLT (período aquisitivo e concessivo)"
+                className="w-full font-mono rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-2 text-slate-900 dark:text-white cursor-pointer"
+              />
+            </div>
+
+            <div className="lg:col-span-3">
               <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
                 Tipo de Contrato
               </label>
@@ -430,9 +461,9 @@ export const TeamRosterView: React.FC<TeamRosterViewProps> = ({
               </select>
             </div>
 
-            <div className="lg:col-span-3">
+            <div className="lg:col-span-2">
               <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                Folga Preferencial na Semana
+                Folga Preferencial
               </label>
               <select
                 value={preferredRestDay}
@@ -441,10 +472,10 @@ export const TeamRosterView: React.FC<TeamRosterViewProps> = ({
                 }
                 className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-slate-900 dark:text-white cursor-pointer"
               >
-                <option value="none">Rotativa (Automática)</option>
+                <option value="none">Rotativa (Auto)</option>
                 {DAYS.filter((d) => d.key !== 'sun').map((d) => (
                   <option key={d.key} value={d.key}>
-                    Preferir {d.label}
+                    Preferir {d.short}
                   </option>
                 ))}
               </select>
@@ -559,11 +590,12 @@ export const TeamRosterView: React.FC<TeamRosterViewProps> = ({
           </div>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse min-w-[1080px]">
+            <table className="w-full text-left border-collapse min-w-[1180px]">
               <thead>
                 <tr className="bg-slate-50 dark:bg-slate-800/70 border-b border-slate-200 dark:border-slate-800 text-xs font-semibold text-slate-600 dark:text-slate-300">
                   <th className="py-2.5 px-3 w-24">Matrícula</th>
                   <th className="py-2.5 px-3">Nome</th>
+                  <th className="py-2.5 px-3 w-32">Admissão</th>
                   <th className="py-2.5 px-3">Cargo</th>
                   <th className="py-2.5 px-3 w-28">Contrato</th>
                   <th className="py-2.5 px-3 w-28">Salário (R$)</th>
@@ -600,7 +632,8 @@ export const TeamRosterView: React.FC<TeamRosterViewProps> = ({
                       <td className="py-2.5 px-3">
                         <input
                           type="text"
-                          value={emp.employeeCode || `MAT-${String(idx + 1).padStart(3, '0')}`}
+                          value={emp.employeeCode ?? ''}
+                          placeholder={`MAT-${String(idx + 1).padStart(3, '0')}`}
                           onChange={(e) =>
                             onUpdateEmployeeField(
                               idx,
@@ -619,6 +652,21 @@ export const TeamRosterView: React.FC<TeamRosterViewProps> = ({
                             onUpdateEmployeeField(idx, 'name', e.target.value)
                           }
                           className="w-full font-semibold text-slate-900 dark:text-white bg-transparent border-b border-transparent hover:border-slate-300 focus:border-emerald-500 focus:outline-none py-0.5"
+                        />
+                      </td>
+                      <td className="py-2.5 px-3">
+                        <input
+                          type="date"
+                          aria-label={`Data de admissão de ${emp.name}`}
+                          value={emp.admissionDate || ''}
+                          onChange={(e) =>
+                            onUpdateEmployeeField(
+                              idx,
+                              'admissionDate',
+                              e.target.value
+                            )
+                          }
+                          className="w-full font-mono text-[11px] text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-slate-800 rounded px-1.5 py-1"
                         />
                       </td>
                       <td className="py-2.5 px-3">

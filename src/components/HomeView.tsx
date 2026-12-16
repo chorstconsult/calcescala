@@ -135,9 +135,10 @@ export const HomeView: React.FC<HomeViewProps> = ({
               </h1>
 
               <p className="text-sm sm:text-base text-slate-300 leading-relaxed max-w-xl">
-                Organize múltiplas empresas e unidades, cadastre colaboradores com
-                turnos fixos ou em lote, feche o ciclo mensal de 30 dias (incluindo
-                9 folgas na escala 5x2) e exporte escalas estruturadas em PDF.
+                Organize múltiplas empresas e unidades, cadastre colaboradores por
+                contrato e turno, feche o calendário real do mês (28 a 31 dias,
+                com 9 folgas na 5x2, feriados e férias) e compare o impacto
+                financeiro com VT/VR em PDF estruturado.
               </p>
             </div>
 
@@ -315,7 +316,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
               src="/src/assets/images/card_escalas_turnos_1797431531003.jpg"
               alt="Tablet e caderno com grade organizada de turnos e escalas mensais de trabalho"
               fallbackIcon={<CalendarDays className="w-6 h-6 text-blue-400" />}
-              fallbackLabel="Escalas & Grade 30d"
+              fallbackLabel="Escalas & Calendário Real"
             />
             <div className="p-5 flex-1 flex flex-col justify-between gap-4">
               <div className="space-y-2">
@@ -325,11 +326,12 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   <span>9 modelos (5x2 a 24x48)</span>
                 </div>
                 <h3 className="text-base font-bold text-slate-900 dark:text-white">
-                  Grade Mensal (30d) &amp; PDF
+                  Grade Mensal Real &amp; PDF Assinável
                 </h3>
                 <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-                  Gere ciclos completos de 4 semanas + Dias 29–30, audite as 9
-                  folgas mensais da 5x2 e exporte relatórios estruturados em PDF.
+                  Gere ciclos reais de 28 a 31 dias (Semanas 1–4 + Dias 29–31),
+                  audite feriados, 9 folgas mensais da 5x2 e emita PDFs gerais ou
+                  individuais.
                 </p>
               </div>
               <div className="flex items-center gap-2">
@@ -426,11 +428,11 @@ export const HomeView: React.FC<HomeViewProps> = ({
             </li>
             <li className="p-3.5 rounded-lg bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-800 space-y-1">
               <div className="font-bold text-slate-900 dark:text-white">
-                03. Gere e Audite o Mês (30 dias)
+                03. Gere e Audite o Mês Real (28–31 dias)
               </div>
               <p className="text-slate-600 dark:text-slate-400 leading-relaxed">
-                Clique em Gerar Escala para distribuir as 4 semanas e os Dias
-                29–30, validando 9 folgas/mês na 5x2 e domingos.
+                Clique em Gerar Escala para distribuir as 4 semanas + Dias 29–31,
+                validando feriados, férias, 9 folgas na 5x2, 11h e domingos.
               </p>
             </li>
             <li className="p-3.5 rounded-lg bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-800 space-y-1">

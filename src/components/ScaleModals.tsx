@@ -231,6 +231,7 @@ interface EditScaleModalProps {
   onClose: () => void;
   onSaveMetadata: (
     companyName: string,
+    companyCnpj: string,
     name: string,
     unit: string,
     notes: string
@@ -251,6 +252,7 @@ export const EditScaleModal: React.FC<EditScaleModalProps> = ({
   const [companyName, setCompanyName] = useState(
     scale.companyName || scale.scaleUnit || 'Empresa Matriz'
   );
+  const [companyCnpj, setCompanyCnpj] = useState(scale.companyCnpj || '');
   const [name, setName] = useState(scale.scaleName);
   const [unit, setUnit] = useState(scale.scaleUnit);
   const [notes, setNotes] = useState(scale.scaleNotes);
@@ -258,6 +260,7 @@ export const EditScaleModal: React.FC<EditScaleModalProps> = ({
   useEffect(() => {
     if (open) {
       setCompanyName(scale.companyName || scale.scaleUnit || 'Empresa Matriz');
+      setCompanyCnpj(scale.companyCnpj || '');
       setName(scale.scaleName);
       setUnit(scale.scaleUnit);
       setNotes(scale.scaleNotes);
@@ -290,6 +293,7 @@ export const EditScaleModal: React.FC<EditScaleModalProps> = ({
             if (!name.trim()) return;
             onSaveMetadata(
               companyName.trim() || 'Empresa Matriz',
+              companyCnpj.trim(),
               name.trim(),
               unit.trim(),
               notes.trim()
@@ -297,17 +301,31 @@ export const EditScaleModal: React.FC<EditScaleModalProps> = ({
           }}
           className="space-y-3 text-xs"
         >
-          <div>
-            <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
-              Empresa
-            </label>
-            <input
-              type="text"
-              required
-              value={companyName}
-              onChange={(e) => setCompanyName(e.target.value)}
-              className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-amber-500"
-            />
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                Empresa
+              </label>
+              <input
+                type="text"
+                required
+                value={companyName}
+                onChange={(e) => setCompanyName(e.target.value)}
+                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-amber-500"
+              />
+            </div>
+            <div>
+              <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                CNPJ (Opcional)
+              </label>
+              <input
+                type="text"
+                value={companyCnpj}
+                onChange={(e) => setCompanyCnpj(e.target.value)}
+                placeholder="00.000.000/0001-00"
+                className="w-full font-mono rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-amber-500"
+              />
+            </div>
           </div>
 
           <div>

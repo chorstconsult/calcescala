@@ -35,6 +35,7 @@ interface ScaleWithMetrics {
 
 interface CompanyBucket {
   companyName: string;
+  cnpj?: string;
   units: string[];
   scales: ScaleWithMetrics[];
   totalEmployees: number;
@@ -80,8 +81,12 @@ export const CompanyOverviewView: React.FC<CompanyOverviewViewProps> = ({
       let totalPayroll = 0;
       let covSum = 0;
       let totalAlerts = 0;
+      let companyCnpj = '';
 
       items.forEach(({ scale, calc }) => {
+        if (!companyCnpj && scale.companyCnpj?.trim()) {
+          companyCnpj = scale.companyCnpj.trim();
+        }
         if (scale.scaleUnit) unitSet.add(scale.scaleUnit);
         totalEmployees += scale.employees.length;
         totalPayroll += calc.grandTotalPayroll;
@@ -95,6 +100,7 @@ export const CompanyOverviewView: React.FC<CompanyOverviewViewProps> = ({
 
       buckets.push({
         companyName,
+        cnpj: companyCnpj || undefined,
         units: Array.from(unitSet),
         scales: items,
         totalEmployees,
@@ -311,6 +317,11 @@ export const CompanyOverviewView: React.FC<CompanyOverviewViewProps> = ({
                     <h2 className="text-base font-extrabold text-slate-900 dark:text-white truncate">
                       {company.companyName}
                     </h2>
+                    {company.cnpj && (
+                      <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
+                        CNPJ: {company.cnpj}
+                      </span>
+                    )}
                     <span className="text-xs text-slate-500 dark:text-slate-400">
                       · {company.scales.length} escala(s)
                     </span>
