@@ -28,6 +28,7 @@ export type OperationPresetId =
   | 'duplicate';
 
 export type WorkspaceTab =
+  | 'home'
   | 'overview'
   | 'team'
   | 'matrix'
@@ -79,6 +80,7 @@ export interface OperationDay {
 
 export interface ScaleRecord {
   id: string;
+  companyName?: string;
   scaleName: string;
   scaleUnit: string;
   scaleNotes: string;

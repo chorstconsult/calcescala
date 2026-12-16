@@ -120,7 +120,10 @@ function txRequest<T>(req: IDBRequest<T>): Promise<T> {
 }
 
 function normalizeScale(raw: Partial<ScaleRecord>): ScaleRecord {
-  const base = createDefaultScaleRecord(raw);
+  const base = createDefaultScaleRecord({
+    ...raw,
+    companyName: raw.companyName || raw.scaleUnit || 'Empresa Matriz',
+  });
   if (!SCALE_MODELS[base.scaleModel]) {
     base.scaleModel = '5x2';
   }

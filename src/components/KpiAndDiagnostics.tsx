@@ -27,10 +27,10 @@ export const KpiAndDiagnostics: React.FC<KpiAndDiagnosticsProps> = ({
     <div className="space-y-5">
       {/* 5 KPI Cards Row */}
       <section className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-5 gap-4">
-        <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-4">
+        <div className="wfm-ray-border bg-white/90 dark:bg-slate-900/85 backdrop-blur-sm rounded-xl border border-slate-200/80 dark:border-slate-800 p-4">
           <div className="flex items-center justify-between text-slate-500 dark:text-slate-400 text-xs font-semibold">
             <span>Demanda (Ciclo 4 Sem)</span>
-            <Clock className="w-4 h-4 text-blue-500" />
+            <Clock className="w-4 h-4 text-sky-500" />
           </div>
           <div className="text-2xl font-extrabold font-mono text-slate-900 dark:text-white mt-2 tabular-nums">
             {formatDuration(calc.totalCycleDemandMins)}
@@ -40,12 +40,12 @@ export const KpiAndDiagnostics: React.FC<KpiAndDiagnosticsProps> = ({
           </div>
         </div>
 
-        <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-4">
+        <div className="wfm-ray-border bg-white/90 dark:bg-slate-900/85 backdrop-blur-sm rounded-xl border border-slate-200/80 dark:border-slate-800 p-4">
           <div className="flex items-center justify-between text-slate-500 dark:text-slate-400 text-xs font-semibold">
             <span>Cobertura (Ciclo 4 Sem)</span>
             <Users className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
           </div>
-          <div className="text-2xl font-extrabold font-mono text-emerald-700 dark:text-emerald-400 mt-2 tabular-nums">
+          <div className="text-2xl font-extrabold font-mono bg-gradient-to-r from-emerald-600 to-teal-500 dark:from-emerald-300 dark:to-teal-300 bg-clip-text text-transparent mt-2 tabular-nums">
             {formatDuration(calc.totalCycleCoveredMins)}
           </div>
           <div className="text-xs font-medium text-slate-500 dark:text-slate-400 mt-1 tabular-nums">
@@ -53,7 +53,7 @@ export const KpiAndDiagnostics: React.FC<KpiAndDiagnosticsProps> = ({
           </div>
         </div>
 
-        <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-4">
+        <div className="wfm-ray-border bg-white/90 dark:bg-slate-900/85 backdrop-blur-sm rounded-xl border border-slate-200/80 dark:border-slate-800 p-4">
           <div className="flex items-center justify-between text-slate-500 dark:text-slate-400 text-xs font-semibold">
             <span>Saldo / Déficit (4 Sem)</span>
             <Activity className="w-4 h-4 text-amber-500" />
@@ -75,10 +75,10 @@ export const KpiAndDiagnostics: React.FC<KpiAndDiagnosticsProps> = ({
           </div>
         </div>
 
-        <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-4">
+        <div className="wfm-ray-border bg-white/90 dark:bg-slate-900/85 backdrop-blur-sm rounded-xl border border-slate-200/80 dark:border-slate-800 p-4">
           <div className="flex items-center justify-between text-slate-500 dark:text-slate-400 text-xs font-semibold">
             <span>Folha Mensal Estimada</span>
-            <Wallet className="w-4 h-4 text-slate-600 dark:text-slate-300" />
+            <Wallet className="w-4 h-4 text-indigo-500 dark:text-indigo-400" />
           </div>
           <div className="text-2xl font-extrabold font-mono text-slate-900 dark:text-white mt-2 tabular-nums">
             {formatCurrency(calc.grandTotalPayroll)}
@@ -88,7 +88,7 @@ export const KpiAndDiagnostics: React.FC<KpiAndDiagnosticsProps> = ({
           </div>
         </div>
 
-        <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-4">
+        <div className="wfm-ray-border bg-white/90 dark:bg-slate-900/85 backdrop-blur-sm rounded-xl border border-slate-200/80 dark:border-slate-800 p-4">
           <div className="flex items-center justify-between text-slate-500 dark:text-slate-400 text-xs font-semibold">
             <span>Auditoria Trabalhista</span>
             <ShieldCheck className="w-4 h-4 text-slate-700 dark:text-blue-400" />

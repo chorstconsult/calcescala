@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, BookOpen, CheckCircle2, Info } from 'lucide-react';
 import { BatchTeamModal } from './components/BatchTeamModal';
+import { CompanyOverviewView } from './components/CompanyOverviewView';
 import { ConfigSection } from './components/ConfigSection';
 import { CoverageAndFinance } from './components/CoverageAndFinance';
 import { DatabaseManagerView } from './components/DatabaseManagerView';
 import { DocumentationView } from './components/DocumentationView';
 import { GeneratedScalesView } from './components/GeneratedScalesView';
+import { HomeView } from './components/HomeView';
 import { KpiAndDiagnostics } from './components/KpiAndDiagnostics';
 import { LegalBanner } from './components/LegalBanner';
 import {
@@ -67,10 +69,11 @@ export default function App() {
   const [snapshots, setSnapshots] = useState<AuditSnapshot[]>([]);
   const [generatedScales, setGeneratedScales] = useState<GeneratedScaleEntry[]>([]);
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
-  const [activeTab, setActiveTab] = useState<WorkspaceTab>('overview');
+  const [activeTab, setActiveTab] = useState<WorkspaceTab>('home');
   const [isIndexedDbActive, setIsIndexedDbActive] = useState(true);
 
   const [newModalOpen, setNewModalOpen] = useState(false);
+  const [newScaleCompany, setNewScaleCompany] = useState<string>('');
   const [editModalOpen, setEditModalOpen] = useState(false);
   const [batchModalOpen, setBatchModalOpen] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -256,6 +259,57 @@ export default function App() {
       }
     },
     [activeScale, activeTab, showToast]
+  );
+
+  const handleOpenMatrixForScale = useCallback(
+    async (scaleId: string) => {
+      if (!activeScale || scaleId !== activeScale.id) {
+        await handleSwitchScale(scaleId);
+      }
+      setActiveTab('matrix');
+    },
+    [activeScale, handleSwitchScale]
+  );
+
+  const handleGenerateForScale = useCallback(
+    async (scaleId: string) => {
+      const target =
+        activeScale && activeScale.id === scaleId
+          ? activeScale
+          : scales.find((s) => s.id === scaleId);
+      if (!target) return;
+      if (target.employees.length === 0) {
+        await handleSwitchScale(target.id);
+        showToast(
+          'Cadastre pelo menos 1 funcionário antes de gerar a escala.',
+          'error'
+        );
+        setActiveTab('team');
+        return;
+      }
+      const generatedEmployees = generateFullCycleEmployees(target);
+      const nextScale: ScaleRecord = {
+        ...target,
+        employees: generatedEmployees,
+      };
+      const nextCalc = calculateScaleMetrics(nextScale);
+      const saved = await wfmDb.saveScale(nextScale);
+      await wfmDb.setActiveScaleId(saved.id);
+      await wfmDb.saveGeneratedScale(saved, nextCalc);
+      const [updatedScales, updatedGenerated] = await Promise.all([
+        wfmDb.listScales(),
+        wfmDb.listGeneratedScales(),
+      ]);
+      setActiveScale(saved);
+      setScales(updatedScales);
+      setGeneratedScales(updatedGenerated);
+      setHasUnsavedChanges(false);
+      showToast(
+        `Escala "${saved.scaleName}" (${saved.companyName || saved.scaleUnit}) gerada e salva em "Escalas geradas"!`,
+        'success'
+      );
+    },
+    [activeScale, scales, handleSwitchScale, showToast]
   );
 
   const handleSelectModel = useCallback(
@@ -796,6 +850,7 @@ export default function App() {
 
   const handleCreateNewScale = useCallback(
     async (params: {
+      companyName: string;
       name: string;
       unit: string;
       scaleModel: ScaleModelId;
@@ -810,6 +865,7 @@ export default function App() {
         created = {
           ...cloned,
           id: `scale_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          companyName: params.companyName,
           scaleName: params.name,
           scaleUnit: params.unit,
           scaleNotes: params.notes,
@@ -838,6 +894,7 @@ export default function App() {
         }
 
         created = createDefaultScaleRecord({
+          companyName: params.companyName,
           scaleName: params.name,
           scaleUnit: params.unit,
           scaleNotes: params.notes,
@@ -865,16 +922,17 @@ export default function App() {
       setActiveScale(saved);
       setHasUnsavedChanges(false);
       setNewModalOpen(false);
-      showToast(`Nova escala "${saved.scaleName}" criada!`, 'success');
+      showToast(`Nova escala "${saved.scaleName}" criada em ${saved.companyName}!`, 'success');
     },
     [activeScale, showToast]
   );
 
   const handleSaveMetadata = useCallback(
-    async (name: string, unit: string, notes: string) => {
+    async (companyName: string, name: string, unit: string, notes: string) => {
       if (!activeScale) return;
       const updated: ScaleRecord = {
         ...activeScale,
+        companyName,
         scaleName: name,
         scaleUnit: unit,
         scaleNotes: notes,
@@ -1150,6 +1208,15 @@ export default function App() {
     [scales, deleteTargetId]
   );
 
+  const existingCompanies = useMemo(() => {
+    const set = new Set<string>();
+    scales.forEach((sc) => {
+      const c = (sc.companyName || sc.scaleUnit || '').trim();
+      if (c) set.add(c);
+    });
+    return Array.from(set).sort((a, b) => a.localeCompare(b, 'pt-BR'));
+  }, [scales]);
+
   if (isLoading || !activeScale || !calc) {
     return (
       <div className="min-h-screen bg-slate-50 dark:bg-slate-950 p-6 max-w-[1440px] mx-auto space-y-5">
@@ -1164,7 +1231,7 @@ export default function App() {
   }
 
   return (
-    <div className="min-h-screen flex bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 transition-colors">
+    <div className="min-h-screen flex wfm-app-canvas text-slate-900 dark:text-slate-100 transition-colors">
       {/* Toast Notification */}
       <div
         role="status"
@@ -1205,7 +1272,12 @@ export default function App() {
           hasUnsavedChanges={hasUnsavedChanges}
           onOpenMobileMenu={() => setMobileMenuOpen(true)}
           onSwitchScale={handleSwitchScale}
-          onOpenNewModal={() => setNewModalOpen(true)}
+          onOpenNewModal={() => {
+            setNewScaleCompany(
+              activeScale.companyName || activeScale.scaleUnit || 'Empresa Matriz'
+            );
+            setNewModalOpen(true);
+          }}
           onSaveScale={() => handleSaveScale(true)}
           onSaveSnapshot={handleSaveSnapshot}
           onOpenEditModal={() => setEditModalOpen(true)}
@@ -1225,13 +1297,41 @@ export default function App() {
             {activeScale.scaleName}
           </h1>
           <p className="text-xs text-slate-600 mt-1">
-            {activeScale.scaleUnit} · Emitido em{' '}
+            {activeScale.companyName || 'Empresa Matriz'} · {activeScale.scaleUnit} · Emitido em{' '}
             {new Date().toLocaleDateString('pt-BR')}
           </p>
         </div>
 
+        {activeTab === 'home' && (
+          <HomeView
+            scales={scales}
+            activeScale={activeScale}
+            generatedCount={generatedScales.length}
+            recentGenerated={generatedScales}
+            onNavigate={setActiveTab}
+            onOpenNewScale={() => {
+              setNewScaleCompany(
+                activeScale.companyName || activeScale.scaleUnit || 'Empresa Matriz'
+              );
+              setNewModalOpen(true);
+            }}
+            onOpenBatchModal={() => setBatchModalOpen(true)}
+          />
+        )}
+
         {activeTab === 'overview' && (
-          <>
+          <CompanyOverviewView
+            scales={scales}
+            activeScale={activeScale}
+            onSelectScale={handleSwitchScale}
+            onOpenMatrixForScale={handleOpenMatrixForScale}
+            onGenerateForScale={handleGenerateForScale}
+            onExportPdfForScale={(sc) => handleExportPdfForScale(sc)}
+            onCreateScaleForCompany={(companyName) => {
+              setNewScaleCompany(companyName);
+              setNewModalOpen(true);
+            }}
+          >
             <LegalBanner
               scaleModel={activeScale.scaleModel}
               legalStage={activeScale.legalStage}
@@ -1294,7 +1394,7 @@ export default function App() {
               onToggleExtraDay={handleToggleExtraDay}
               onUpdateExtraShiftTime={handleUpdateExtraShiftTime}
             />
-          </>
+          </CompanyOverviewView>
         )}
 
         {activeTab === 'team' && (
@@ -1446,7 +1546,14 @@ export default function App() {
 
       <NewScaleModal
         open={newModalOpen}
+        defaultCompany={
+          newScaleCompany ||
+          activeScale.companyName ||
+          activeScale.scaleUnit ||
+          'Empresa Matriz'
+        }
         defaultUnit={activeScale.scaleUnit}
+        existingCompanies={existingCompanies}
         scaleCount={scales.length}
         onClose={() => setNewModalOpen(false)}
         onCreate={handleCreateNewScale}

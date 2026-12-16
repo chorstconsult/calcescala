@@ -354,6 +354,7 @@ export function createDefaultScaleRecord(overrides?: Partial<ScaleRecord>): Scal
 
   return {
     id: overrides?.id ?? `scale_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    companyName: overrides?.companyName ?? 'Empresa Matriz',
     scaleName: overrides?.scaleName ?? 'Escala Principal 5x2',
     scaleUnit: overrides?.scaleUnit ?? 'Unidade / Loja Matriz',
     scaleNotes: overrides?.scaleNotes ?? '',

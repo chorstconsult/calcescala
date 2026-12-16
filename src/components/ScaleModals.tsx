@@ -9,10 +9,13 @@ import type {
 
 interface NewScaleModalProps {
   open: boolean;
+  defaultCompany: string;
   defaultUnit: string;
+  existingCompanies: string[];
   scaleCount: number;
   onClose: () => void;
   onCreate: (params: {
+    companyName: string;
     name: string;
     unit: string;
     scaleModel: ScaleModelId;
@@ -23,11 +26,14 @@ interface NewScaleModalProps {
 
 export const NewScaleModal: React.FC<NewScaleModalProps> = ({
   open,
+  defaultCompany,
   defaultUnit,
+  existingCompanies,
   scaleCount,
   onClose,
   onCreate,
 }) => {
+  const [companyName, setCompanyName] = useState('');
   const [name, setName] = useState('');
   const [unit, setUnit] = useState('');
   const [scaleModel, setScaleModel] = useState<ScaleModelId>('5x2');
@@ -36,13 +42,14 @@ export const NewScaleModal: React.FC<NewScaleModalProps> = ({
 
   useEffect(() => {
     if (open) {
+      setCompanyName(defaultCompany || 'Empresa Matriz');
       setName(`Nova Escala ${scaleCount + 1}`);
       setUnit(defaultUnit || 'Unidade Operacional');
       setScaleModel('5x2');
       setTemplate('mon_sun');
       setNotes('');
     }
-  }, [open, defaultUnit, scaleCount]);
+  }, [open, defaultCompany, defaultUnit, scaleCount]);
 
   if (!open) return null;
 
@@ -69,6 +76,7 @@ export const NewScaleModal: React.FC<NewScaleModalProps> = ({
             e.preventDefault();
             if (!name.trim()) return;
             onCreate({
+              companyName: companyName.trim() || 'Empresa Matriz',
               name: name.trim(),
               unit: unit.trim() || 'Unidade Geral',
               scaleModel,
@@ -78,6 +86,26 @@ export const NewScaleModal: React.FC<NewScaleModalProps> = ({
           }}
           className="space-y-3 text-xs"
         >
+          <div>
+            <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+              Empresa
+            </label>
+            <input
+              type="text"
+              required
+              list="existing-companies-list"
+              value={companyName}
+              onChange={(e) => setCompanyName(e.target.value)}
+              placeholder="Ex.: Grupo Horst Comércio Ltda"
+              className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
+            />
+            <datalist id="existing-companies-list">
+              {existingCompanies.map((c) => (
+                <option key={c} value={c} />
+              ))}
+            </datalist>
+          </div>
+
           <div>
             <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
               Nome da Escala
@@ -201,7 +229,12 @@ interface EditScaleModalProps {
   scale: ScaleRecord;
   allScales: ScaleRecord[];
   onClose: () => void;
-  onSaveMetadata: (name: string, unit: string, notes: string) => void;
+  onSaveMetadata: (
+    companyName: string,
+    name: string,
+    unit: string,
+    notes: string
+  ) => void;
   onDuplicate: (scaleId: string) => void;
   onSwitchScale: (scaleId: string) => void;
 }
@@ -215,12 +248,16 @@ export const EditScaleModal: React.FC<EditScaleModalProps> = ({
   onDuplicate,
   onSwitchScale,
 }) => {
+  const [companyName, setCompanyName] = useState(
+    scale.companyName || scale.scaleUnit || 'Empresa Matriz'
+  );
   const [name, setName] = useState(scale.scaleName);
   const [unit, setUnit] = useState(scale.scaleUnit);
   const [notes, setNotes] = useState(scale.scaleNotes);
 
   useEffect(() => {
     if (open) {
+      setCompanyName(scale.companyName || scale.scaleUnit || 'Empresa Matriz');
       setName(scale.scaleName);
       setUnit(scale.scaleUnit);
       setNotes(scale.scaleNotes);
@@ -251,10 +288,28 @@ export const EditScaleModal: React.FC<EditScaleModalProps> = ({
           onSubmit={(e) => {
             e.preventDefault();
             if (!name.trim()) return;
-            onSaveMetadata(name.trim(), unit.trim(), notes.trim());
+            onSaveMetadata(
+              companyName.trim() || 'Empresa Matriz',
+              name.trim(),
+              unit.trim(),
+              notes.trim()
+            );
           }}
           className="space-y-3 text-xs"
         >
+          <div>
+            <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+              Empresa
+            </label>
+            <input
+              type="text"
+              required
+              value={companyName}
+              onChange={(e) => setCompanyName(e.target.value)}
+              className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-amber-500"
+            />
+          </div>
+
           <div>
             <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
               Nome da Escala

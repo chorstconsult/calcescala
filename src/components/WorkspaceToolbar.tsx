@@ -61,7 +61,7 @@ export const WorkspaceToolbar: React.FC<WorkspaceToolbarProps> = ({
     : 'agora';
 
   return (
-    <header className="sticky top-0 z-30 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 no-print">
+    <header className="sticky top-0 z-30 bg-white/80 dark:bg-slate-900/80 backdrop-blur-md border-b border-slate-200/80 dark:border-slate-800/80 no-print">
       <div className="max-w-[1440px] mx-auto px-4 sm:px-6 py-3 flex flex-col xl:flex-row xl:items-center justify-between gap-3">
         <div className="flex items-center gap-3 flex-wrap min-w-0">
           <button
@@ -82,16 +82,20 @@ export const WorkspaceToolbar: React.FC<WorkspaceToolbarProps> = ({
             aria-label="Selecionar escala salva"
             value={activeScale.id}
             onChange={(e) => onSwitchScale(e.target.value)}
-            className="rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white text-xs font-semibold px-3 py-2 focus:outline-none focus:ring-2 focus:ring-emerald-500 cursor-pointer max-w-[280px] truncate"
+            className="rounded-lg bg-slate-50/90 dark:bg-slate-800/90 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white text-xs font-semibold px-3 py-2 focus:outline-none focus:ring-2 focus:ring-emerald-500 cursor-pointer max-w-[300px] truncate"
           >
             {scales.map((sc) => (
               <option key={sc.id} value={sc.id}>
-                {sc.scaleName} [{sc.scaleModel}] ({sc.employees.length} colab.)
+                {(sc.companyName || sc.scaleUnit || 'Empresa')} — {sc.scaleName} [{sc.scaleModel}] ({sc.employees.length} colab.)
               </option>
             ))}
           </select>
 
           <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400 flex-wrap">
+            <span className="font-semibold text-slate-700 dark:text-slate-200">
+              {activeScale.companyName || 'Empresa Matriz'}
+            </span>
+            <span aria-hidden="true">·</span>
             <span>{activeScale.scaleUnit || 'Unidade Geral'}</span>
             <span aria-hidden="true">·</span>
             <span>Atualizado {updatedLabel}</span>
@@ -112,7 +116,7 @@ export const WorkspaceToolbar: React.FC<WorkspaceToolbarProps> = ({
           <button
             type="button"
             onClick={onOpenNewModal}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold bg-emerald-600 hover:bg-emerald-500 text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            className="wfm-btn-gradient inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold text-white whitespace-nowrap shrink-0 cursor-pointer"
           >
             <PlusCircle className="w-3.5 h-3.5" />
             <span>Nova</span>
@@ -121,7 +125,7 @@ export const WorkspaceToolbar: React.FC<WorkspaceToolbarProps> = ({
           <button
             type="button"
             onClick={onSaveScale}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold bg-slate-900 hover:bg-slate-800 dark:bg-blue-600 dark:hover:bg-blue-500 text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold bg-gradient-to-r from-slate-900 to-slate-800 hover:from-slate-800 hover:to-slate-700 dark:from-blue-600 dark:to-cyan-600 dark:hover:from-blue-500 dark:hover:to-cyan-500 text-white transition-all whitespace-nowrap shrink-0 cursor-pointer"
           >
             <Save className="w-3.5 h-3.5" />
             <span>Salvar</span>
