@@ -1,0 +1,6 @@
+{
+  "name": "WFM Pro — Gestão de Escalas & Auditoria",
+  "description": "Simulador e auditoria trabalhista de escalas de trabalho (EC 141/2026 & CLT) com banco de dados local, curva 24h, ciclo de 4 semanas e cálculo de folha.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
